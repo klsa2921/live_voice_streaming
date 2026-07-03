@@ -1,0 +1,18 @@
+# The image is built from ./backend only. Keep everything else out of the build
+# context so the Docker daemon doesn't upload the (multi-GB) model caches etc.
+cache/
+ui/
+litellm/
+DOCKER.md
+README.md
+run.sh
+setup.sh
+.env
+.env.example
+
+# Within backend/, drop VCS + non-runtime assets. Do NOT ignore backend/README.md
+# or backend/LICENSE — setuptools reads them at build time (readme/license-files).
+backend/.git/
+backend/.github/
+backend/archive/
+backend/logo.png

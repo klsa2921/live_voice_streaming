@@ -1,0 +1,26 @@
+# ============================================================================
+#  LiteLLM proxy config.
+#  Purpose: expose an OpenAI *Responses API* (/v1/responses) in front of your
+#  llama.cpp server (which only speaks /v1/chat/completions). LiteLLM bridges
+#  Responses -> Chat Completions automatically for models that lack native
+#  Responses API support.
+#
+#  The voice backend will call:  responses.create(model="gemma4", ...)
+#  -> LiteLLM receives it on /v1/responses
+#  -> translates to /v1/chat/completions
+#  -> forwards to your llama-gemma container.
+# ============================================================================
+model_list:
+  - model_name: gemma4                      # the name the s2s backend requests
+    litellm_params:
+      # "openai/<served-alias>" tells LiteLLM to treat the backend as an
+      # OpenAI-compatible chat-completions server. <served-alias> = --alias gemma4.
+      model: openai/gemma4
+      # Your llama.cpp server, reached over the shared docker network by name.
+      api_base: http://llama-gemma:8080/v1
+      api_key: "not-needed"                 # llama.cpp ignores it but SDK needs one
+
+litellm_settings:
+  # Turn the Responses<->ChatCompletions bridge on for non-native backends.
+  enable_responses_api_bridge: true
+  drop_params: true                         # silently drop params llama.cpp rejects

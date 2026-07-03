@@ -1,0 +1,26 @@
+# Single TLS front door for Voxera (runs on YOUR machine).
+# Serves an EXPLICIT self-signed cert (caddy/certs/cert.pem) for ALL connections
+# — this is what makes access by IP work: browsers send NO SNI when you connect
+# to an IP, so `tls internal` (per-host certs) can't match; an explicit cert is
+# served regardless of SNI. The cert's SANs (localhost, 127.0.0.1, your LAN IP)
+# are set when it's generated (see caddy/gen-cert.sh).
+#
+# One origin: page (https) + realtime socket (wss) share host:port -> no
+# mixed-content block, mic works. S2S_UPSTREAM = backend host:port (GPU box).
+{
+	auto_https disable_redirects
+}
+
+https://:3035 {
+	tls /etc/caddy/certs/cert.pem /etc/caddy/certs/key.pem
+
+	# Backend: realtime WS + /v1/stt_engine + /v1/usage (WS upgrade auto-handled)
+	handle /v1/* {
+		reverse_proxy {$S2S_UPSTREAM:s2s:8765}
+	}
+
+	# Everything else: the Voxera web app (local container)
+	handle {
+		reverse_proxy ui:7860
+	}
+}

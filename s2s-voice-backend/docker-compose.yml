@@ -1,0 +1,114 @@
+# ============================================================================
+#  speech-to-speech realtime backend (Docker) — runs on the GPU machine.
+#
+#  Service:
+#    s2s  -> the voice pipeline (VAD/STT/TTS + LLM glue), realtime WS on 8765.
+#
+#  The web UI + Caddy (TLS) run on a SEPARATE machine (see docker-compose.web.yml).
+#  That remote Caddy reaches this backend over the network, so the WS port IS
+#  published here as ws://<gpu-host>:${WS_PORT}/v1/realtime.
+#
+#  LLM: talks DIRECTLY to vLLM (native Responses API); run ../vllm-gemma on the
+#  same external network; s2s reaches it at http://vllm-gemma:8000/v1.
+#
+#  Usage:  docker compose build && docker compose up -d
+# ============================================================================
+services:
+
+  # ---- The voice backend ---------------------------------------------------
+  s2s:
+    image: ${S2S_IMAGE:-s2s-realtime:local}
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-pytorch/pytorch:2.1.2-cuda12.1-cudnn8-runtime}
+        S2S_EXTRAS: ${S2S_EXTRAS:-faster-whisper,kokoro,websocket}
+    container_name: s2s-realtime
+    restart: unless-stopped
+
+    # Published so the remote Caddy (on your machine) can reach the WS at
+    # ws://<gpu-host>:${WS_PORT}/v1/realtime.
+    ports:
+      - "${WS_PORT:-8765}:8765"
+
+    environment:
+      HF_HOME: /root/.cache/huggingface
+
+    # Persist model caches so restarts don't re-download.
+    volumes:
+      # HuggingFace models: faster-whisper large-v3 (STT) + Kokoro-82M (TTS).
+      - ./cache/huggingface:/root/.cache/huggingface
+      # torch.hub cache: Silero VAD. Downloads ONCE from GitHub, then persists.
+      - ./cache/torch:/root/.cache/torch
+      # NLTK data (averaged_perceptron_tagger etc.) used by the TTS text frontend.
+      - ./cache/nltk:/root/nltk_data
+
+    # Call the venv binary DIRECTLY. Do NOT use `uv run` here: at runtime it
+    # re-resolves the env against the base image's conda Python 3.10 and breaks
+    # (ImportError: cannot import name 'Self'). The baked .venv is Python 3.11.
+    command:
+      - /usr/src/app/.venv/bin/speech-to-speech
+      - --mode
+      - realtime
+      # force every handler (STT/TTS/VAD) onto the GPU in one flag
+      - --device
+      - cuda
+      - --ws_host
+      - "0.0.0.0"
+      - --ws_port
+      - "8765"
+      # Transcribe ONCE per utterance. Without this, progressive/live transcription
+      # re-transcribes the growing buffer every 0.25s and fires a reply for each
+      # partial -> multiple responses to a single "hi".
+      - --enable_live_transcription
+      - "False"
+      # ---- VAD (turn detection) — tune via .env, no rebuild needed ----
+      - --thresh
+      - "${VAD_THRESH:-0.6}"
+      - --min_silence_ms
+      - "${VAD_MIN_SILENCE_MS:-700}"
+      - --min_speech_ms
+      - "${VAD_MIN_SPEECH_MS:-500}"
+      - --speech_pad_ms
+      - "${VAD_SPEECH_PAD_MS:-500}"
+      # ---- STT: faster-whisper large-v3 (default is tiny.en, so pin it) ----
+      - --stt
+      - ${STT:-faster-whisper}
+      - --faster_whisper_stt_model_name
+      - ${STT_MODEL:-large-v3}
+      - --faster_whisper_stt_compute_type
+      - ${STT_COMPUTE:-float16}
+      # ---- TTS: kokoro (24 kHz out, matches the frontend) ----
+      - --tts
+      - ${TTS:-kokoro}
+      - --kokoro_model_name
+      - ${KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      - --kokoro_voice
+      - ${KOKORO_VOICE:-bm_fable}
+      # ---- LLM: vLLM's native Responses API (no bridge) ----
+      - --llm_backend
+      - responses-api
+      - --model_name
+      - ${LLM_MODEL:-gemma4}
+      - --responses_api_api_key
+      - ${LLM_API_KEY:-not-needed}
+      - --responses_api_base_url
+      - ${LLM_BASE_URL:-http://vllm-gemma:8000/v1}
+
+    networks:
+      - llmnet
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+# Same external network the vLLM Gemma container is on, so s2s can reach it as
+# http://vllm-gemma:8000. Override the name in .env.
+networks:
+  llmnet:
+    external: true
+    name: ${LLM_NETWORK:-docker_jupyter_app-network}
