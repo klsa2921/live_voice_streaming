@@ -1,0 +1,221 @@
+# ============================================================================
+#  Voxera — SINGLE-FILE, ALL-IN-ONE local stack (one GPU host).
+#
+#  Brings up the ENTIRE thing with one command — LLM, TTS, backend, UI, TLS:
+#
+#     vllm-gemma  ->  the LLM        (OpenAI-compatible /v1, native Responses API)
+#     omnivoice   ->  the TTS        (Higgs-Audio voice clone/design, HTTP :8001)
+#     s2s         ->  voice backend  (VAD + STT + TTS glue + LLM, realtime WS :8765)
+#     ui          ->  web frontend   (plain HTTP :7860)
+#     caddy       ->  TLS front door (the ONLY published port -> https://<host>:3035)
+#
+#  Everything shares ONE internal network (`voxera`) and talks by container name:
+#     caddy -> s2s:8765 and ui:7860        s2s -> vllm-gemma:8000 and omnivoice:8001
+#  No external docker network to create, no host IPs, no cross-box firewall.
+#  One HTTPS origin => mic + wss "just work" (no mixed-content block).
+#
+#  ── Prereqs ────────────────────────────────────────────────────────────────
+#    1) NVIDIA GPU(s) + nvidia-container-toolkit on this host.
+#    2) A TLS cert whose SANs cover how you'll browse (localhost / this box's IP):
+#         bash caddy/gen-cert.sh localhost 127.0.0.1 <this-host-ip>
+#    3) (optional) Copy .env.example -> .env and tune. Sensible defaults are baked
+#       in below, so it runs with no .env at all.
+#
+#  ── GPU placement (EDIT FOR YOUR BOX) ───────────────────────────────────────
+#    Each service picks its physical GPUs via NVIDIA_VISIBLE_DEVICES (env-driven).
+#    Defaults assume the 8-GPU layout these files were written for: cards 0/1/2
+#    busy, 4-7 free for the LLM, 3 free for TTS+STT. Change VLLM_GPUS / TTS_GPUS
+#    to match `nvidia-smi` on your machine. TP_SIZE MUST equal the count in
+#    VLLM_GPUS (4 ids -> TP_SIZE=4). The 31B model needs ~62 GB across those GPUs.
+#
+#  ── Run ─────────────────────────────────────────────────────────────────────
+#    docker compose -f docker-compose-local.yml up -d --build
+#    # first boot downloads the 31B weights (~61 GB) — give vllm a few minutes.
+#    # open:  https://localhost:3035
+#
+#  NOTE: do NOT also run ../vllm-gemma or ../ominivoice separately — this file
+#  already defines those services (same container names would collide).
+# ============================================================================
+services:
+  # ---- The voice backend (VAD + STT + TTS glue + LLM client) ---------------
+  s2s:
+    image: ${S2S_IMAGE:-s2s-realtime:local}
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-harbor.int.taqniat.ae/pytorch/pytorch:2.1.2-cuda12.1-cudnn8-runtime}
+        S2S_EXTRAS: ${S2S_EXTRAS:-faster-whisper,kokoro,websocket}
+    container_name: s2s-realtime
+    restart: unless-stopped
+
+    # No host port needed — Caddy reaches it internally as s2s:8765. Uncomment to
+    # also expose it on the host for debugging:
+    # ports:
+    #   - "${WS_PORT:-8765}:8765"
+
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      # Where uploaded OmniVoice reference clips live (persisted via ./cache/voice_refs).
+      OMNIVOICE_REF_DIR: /data/voice_refs
+      # Which physical GPU the STT/VAD/local-TTS handlers run on.
+      NVIDIA_VISIBLE_DEVICES: ${TTS_GPUS:-3}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      # LLM API key via env (NOT argv, which is visible in ps/docker inspect).
+      # The app reads it by default (see ResponsesApiLanguageModelHandlerArguments).
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+
+    # Persist model caches so restarts don't re-download.
+    volumes:
+      - ./cache/huggingface:/root/.cache/huggingface   # faster-whisper (STT) + Kokoro (TTS)
+      - ./cache/torch:/root/.cache/torch               # Silero VAD (downloads once)
+      - ./cache/nltk:/root/nltk_data                   # NLTK data for the TTS text frontend
+      - ./cache/voice_refs:/data/voice_refs            # uploaded OmniVoice reference voices
+
+    # Wait for the LLM + TTS to be healthy so the first turn doesn't error out.
+    # Call the baked venv binary DIRECTLY. Do NOT use `uv run` here: at runtime it
+    # re-resolves against the base image's conda Python 3.10 and breaks (ImportError:
+    # cannot import name 'Self'). The baked .venv is Python 3.11.
+    command:
+      - /usr/src/app/.venv/bin/speech-to-speech
+      - --mode
+      - realtime
+      # force every handler (STT/TTS/VAD) onto the GPU in one flag
+      - --device
+      - cuda
+      - --ws_host
+      - "0.0.0.0"
+      - --ws_port
+      - "8765"
+      # Transcribe ONCE per utterance (no progressive re-transcription -> no dup replies).
+      - --enable_live_transcription
+      - "False"
+      # Emit each sentence to TTS as it completes (1) instead of buffering 3, so
+      # speech starts after the first sentence, not the whole reply.
+      - --stream_batch_sentences
+      - "${STREAM_BATCH_SENTENCES:-1}"
+      # ---- Wake word: stay idle until "Hey Voxera", go idle again on "Stop Voxera".
+      #      Set REQUIRE_WAKE_WORD=False in .env to answer every utterance instead.
+      - --require_wake_word
+      - "${REQUIRE_WAKE_WORD:-True}"
+      - --wake_phrases
+      - "${WAKE_PHRASES:-hey voxera,hello voxera,hi voxera}"
+      - --sleep_phrases
+      - "${SLEEP_PHRASES:-stop voxera,goodbye voxera,bye voxera}"
+      # Speak a short greeting on bare wake ("Hey Voxera" with no request).
+      # Set WAKE_GREETING=False to keep the old silent-listen behaviour.
+      - --wake_greeting
+      - "${WAKE_GREETING:-True}"
+      # ---- VAD (turn detection) — tune via .env, no rebuild needed ----
+      - --thresh
+      - "${VAD_THRESH:-0.6}"
+      - --min_silence_ms
+      - "${VAD_MIN_SILENCE_MS:-700}"
+      - --min_speech_ms
+      - "${VAD_MIN_SPEECH_MS:-300}"
+      - --speech_pad_ms
+      - "${VAD_SPEECH_PAD_MS:-500}"
+      # ---- STT: faster-whisper large-v3 (code default is tiny.en, so pin it) ----
+      - --stt
+      - ${STT:-faster-whisper}
+      - --faster_whisper_stt_model_name
+      - ${STT_MODEL:-large-v3}
+      - --faster_whisper_stt_compute_type
+      - ${STT_COMPUTE:-float16}
+      # ---- TTS: default to omnivoice (this stack bundles it). Set TTS=kokoro for
+      #      the local Kokoro engine, or TTS=switchable to load both + toggle in the UI.
+      - --tts
+      - ${TTS:-omnivoice}
+      - --kokoro_model_name
+      - ${KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      - --kokoro_voice
+      - ${KOKORO_VOICE:-bm_fable}
+      # ---- TTS: OmniVoice remote service (used when TTS=omnivoice|switchable) ----
+      - --omnivoice_base_url
+      - ${OMNIVOICE_URL:-http://omnivoice:8001}
+      - --omnivoice_mode
+      - ${OMNIVOICE_MODE:-auto}
+      - --omnivoice_instruct
+      - ${OMNIVOICE_INSTRUCT:-american accent}
+      - --omnivoice_ref_audio
+      - ${OMNIVOICE_REF_AUDIO:-}
+      - --omnivoice_ref_text
+      - ${OMNIVOICE_REF_TEXT:-}
+      - --omnivoice_speed
+      - ${OMNIVOICE_SPEED:-1.0}
+      # Pause (ms) inserted after each sentence so they don't blur together.
+      # Bump toward 1000 for a longer gap; 0 disables.
+      - --omnivoice_inter_sentence_silence_ms
+      - "${OMNIVOICE_SILENCE_MS:-250}"
+      # ---- LLM: vLLM's native Responses API (reaches the vllm-gemma service by name) ----
+      # NB: the API key is passed via `environment:` below (LLM_API_KEY), NOT on
+      # argv — argv is visible in `ps`/`docker inspect`. The app reads it from the
+      # env by default (see ResponsesApiLanguageModelHandlerArguments).
+      - --llm_backend
+      - responses-api
+      - --model_name
+      - ${LLM_MODEL:-gemma4}
+      - --responses_api_base_url
+      - ${LLM_BASE_URL:-http://vllm-gemma:8000/v1}
+
+    networks:
+      - voxera
+      # Also join the external network the llama-gemma + omnivoice containers
+      # live on, so s2s reaches them by container name (llama-gemma:8080,
+      # omnivoice:8001). Going via the host LAN IP + published ports is blocked
+      # by the host firewall (container->host hairpin times out).
+      - llmnet
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ---- Web UI (plain HTTP; Caddy adds TLS in front) ------------------------
+  ui:
+    image: ${UI_IMAGE:-s2s-ui:local}
+    build:
+      context: ./ui
+      args:
+        UI_BASE_IMAGE: ${UI_BASE_IMAGE:-harbor.int.taqniat.ae/library/python:3.11-slim}
+    container_name: voxera-ui
+    restart: unless-stopped
+    networks:
+      - voxera
+
+  # ---- Caddy: single TLS front door, the ONLY published port ---------------
+  caddy:
+    image: ${CADDY_IMAGE:-harbor.int.taqniat.ae/library/caddy:2.9.1}
+    container_name: voxera-caddy
+    restart: unless-stopped
+    depends_on:
+      - ui
+      - s2s
+    ports:
+      - "${HTTPS_PORT:-3035}:3035"   # https://<host>:3035 (UI) + wss .../v1/realtime (backend)
+    environment:
+      # PINNED for the all-in-one: reach the local backend by name. This deliberately
+      # overrides any split-topology S2S_UPSTREAM (e.g. 192.168.1.6:3035) from .env,
+      # which would otherwise make /v1/* proxy to a remote box and 502.
+      S2S_UPSTREAM: s2s:8765
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/etc/caddy/certs:ro   # self-signed cert (SANs incl. localhost + your IP)
+      - caddy_data:/data
+    networks:
+      - voxera
+
+# One internal network — every service resolves the others by container name.
+networks:
+  voxera:
+    driver: bridge
+  # External network shared with the llama-gemma (LLM) + omnivoice (TTS)
+  # containers; s2s joins it to reach them by name.
+  llmnet:
+    external: true
+    name: ${LLM_NETWORK:-docker_jupyter_app-network}
+
+volumes:
+  caddy_data:

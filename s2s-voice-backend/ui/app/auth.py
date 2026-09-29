@@ -13,9 +13,11 @@ Identity:
                    signed-cookie id (OR-matched in the limiter)
 """
 
+import hashlib
 import logging
 import os
 import secrets
+import time
 
 import limiter
 
@@ -29,6 +31,12 @@ OAUTH_LOGOUT_PATH = "/oauth/huggingface/logout"
 
 ANON_COOKIE = "s2s_anon"
 _COOKIE_MAX_AGE = 60 * 60 * 24 * 30  # 30 days
+
+# Number of trusted reverse-proxy hops between the client and this app that
+# append to X-Forwarded-For (HF edge = 1; the Caddy LAN build = 1). Used to read
+# the client IP from the first entry these trusted hops did NOT add. Override via
+# TRUSTED_PROXY_HOPS if the deployment adds more layers.
+_TRUSTED_PROXY_HOPS = max(1, int(os.environ.get("TRUSTED_PROXY_HOPS", "1") or "1"))
 
 
 # Members of these orgs get unlimited usage (like PRO) out of the box. The
@@ -86,9 +94,17 @@ def _field(obj, name, default=None):
 # verifying org gating on the live Space without guessing.
 AUTH_DEBUG = bool(os.environ.get("AUTH_DEBUG"))
 
-# whoami-v2 org lookups are cached for the process lifetime, keyed by token, so
-# /api/me + /api/session don't each hit the Hub.
-_orgs_cache: "dict[str, set[str]]" = {}
+# whoami-v2 org lookups are cached so /api/me + /api/session don't each hit the
+# Hub. Keyed by a HASH of the access token (never the raw token) and bounded by
+# both a TTL and a max size so rotated tokens don't accumulate forever. Only
+# SUCCESSFUL lookups are cached — see _orgs_via_token.
+_ORGS_CACHE_TTL_S = int(os.environ.get("ORGS_CACHE_TTL_S", "600"))
+_ORGS_CACHE_MAX = 1024
+_orgs_cache: "dict[str, tuple[float, set[str]]]" = {}
+
+
+def _token_cache_key(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def current_oauth(request):
@@ -119,12 +135,21 @@ def _user_org_names(user) -> "set[str]":
 
 def _orgs_via_token(token: str) -> "set[str]":
     """Fallback org lookup via the Hub `whoami-v2` API, using the user's OAuth
-    access token. Covers the case where the userinfo claim omits `orgs`."""
+    access token. Covers the case where the userinfo claim omits `orgs`.
+
+    Note: this makes a blocking HTTP call, so callers on the async path must run
+    it off the event loop (server.py wraps resolve_identity/user_view in
+    asyncio.to_thread)."""
     if not token:
         return set()
-    if token in _orgs_cache:
-        return _orgs_cache[token]
+    cache_key = _token_cache_key(token)
+    now = time.monotonic()
+    hit = _orgs_cache.get(cache_key)
+    if hit and (now - hit[0]) < _ORGS_CACHE_TTL_S:
+        return hit[1]
+
     names: "set[str]" = set()
+    ok = False
     try:
         import httpx
 
@@ -135,13 +160,23 @@ def _orgs_via_token(token: str) -> "set[str]":
         )
         resp.raise_for_status()
         for org in resp.json().get("orgs", []) or []:
-            for key in ("name", "fullname"):
-                val = org.get(key)
-                if val:
-                    names.add(str(val).lower())
+            # Match ONLY the unique org handle (`name`); never the user-settable
+            # display name (`fullname`), which anyone can set to an allow-listed
+            # value to forge the unlimited "org" tier.
+            val = org.get("name")
+            if val:
+                names.add(str(val).lower())
+        ok = True
     except Exception as exc:  # pragma: no cover - network/permission dependent
         logger.info("whoami-v2 org lookup failed: %r", exc)
-    _orgs_cache[token] = names
+
+    # Cache successful lookups only: a transient failure must not pin the user to
+    # a lower tier for the token's life. Bound the cache so rotated tokens don't
+    # accumulate; a simple clear-when-full is enough at this scale.
+    if ok:
+        if len(_orgs_cache) >= _ORGS_CACHE_MAX:
+            _orgs_cache.clear()
+        _orgs_cache[cache_key] = (now, names)
     return names
 
 
@@ -187,11 +222,20 @@ def user_view(request) -> dict:
 
 
 def _client_ip(request) -> str:
-    """Real client IP. On HF the app sits behind a proxy, so the user's address
-    is the first hop in X-Forwarded-For, not request.client.host."""
+    """Real client IP, taken at the first UNTRUSTED hop of X-Forwarded-For.
+
+    The app sits behind a known number of reverse proxies (HF's edge on a Space,
+    or Caddy on the LAN build), each of which *appends* the peer it saw. The
+    LEFTMOST XFF entries are therefore client-supplied and forgeable — trusting
+    the leftmost token lets anyone mint a fresh anonymous identity (and reset the
+    anon budget) by sending a random X-Forwarded-For. Instead we count
+    ``TRUSTED_PROXY_HOPS`` trusted appends in from the right and read the entry
+    just before them. If the chain is shorter than expected (misconfig / direct
+    hit), fall back to the real peer socket address."""
     xff = request.headers.get("x-forwarded-for", "")
-    if xff:
-        return xff.split(",")[0].strip()
+    parts = [p.strip() for p in xff.split(",") if p.strip()]
+    if len(parts) >= _TRUSTED_PROXY_HOPS:
+        return parts[-_TRUSTED_PROXY_HOPS]
     return request.client.host if request.client else "unknown"
 
 

@@ -1,12 +1,17 @@
 # ============================================================================
-#  Voxera web tier — runs on YOUR machine (UI + Caddy TLS).
-#  The backend (s2s) runs on the GPU machine; Caddy proxies /v1/* to it over the
-#  network. One HTTPS origin on this machine, so mic + wss work with no
-#  mixed-content issues.
+#  Voxera web tier — runs on the WEB server 192.168.1.7 (UI + Caddy TLS).
+#  The backend (s2s) runs on the cloud/GPU box 192.168.1.6; Caddy proxies /v1/*
+#  to it over the LAN. One HTTPS origin on 192.168.1.7, so mic + wss work with no
+#  mixed-content issues. Images come from Harbor (this box has no Docker Hub).
 #
-#  Set S2S_UPSTREAM in .env to the GPU backend, e.g. 192.168.1.6:8765
+#  Set S2S_UPSTREAM in .env to the backend's PLAIN-HTTP host:port, e.g.
+#  192.168.1.6:3035 (the docker-published host port that maps to container 8765).
+#
+#  Before first run, generate the TLS cert for this box's IP:
+#     bash caddy/gen-cert.sh 192.168.1.7
 #
 #  Run:  docker compose -f docker-compose.web.yml up -d --build
+#  Open: https://192.168.1.7:3035
 # ============================================================================
 services:
 
@@ -34,7 +39,7 @@ services:
       - "${HTTPS_PORT:-3035}:3035"
     environment:
       # Where the backend WS lives (GPU machine). REQUIRED for the split setup.
-      S2S_UPSTREAM: ${S2S_UPSTREAM:-192.168.1.6:3035}
+      S2S_UPSTREAM: ${S2S_UPSTREAM:-192.168.1.7:3035}
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - ./caddy/certs:/etc/caddy/certs:ro   # self-signed cert (SANs incl. your LAN IP)

@@ -132,7 +132,7 @@ class VADHandler(BaseHandler[VADIn, VADOut]):
             self.iterator.threshold = td["threshold"]
             logger.info(f"VAD threshold updated to {td['threshold']}")
         if "silence_duration_ms" in td:
-            self.iterator.min_silence_samples = self.sample_rate * td["silence_duration_ms"] / 1000
+            self.iterator.min_silence_samples = int(self.sample_rate * td["silence_duration_ms"] / 1000)
             logger.info(f"VAD silence duration updated to {td['silence_duration_ms']}ms")
 
     def process(self, audio_chunk: VADIn) -> Iterator[VADOut]:

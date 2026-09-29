@@ -1,0 +1,26 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# TLS material — regenerate on deploy via caddy/gen-cert.sh, never commit
+caddy/certs/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Model / runtime caches produced by the compose stack
+cache/
+
+# Local usage DB (limiter)
+*.sqlite3
+
+# OS / editor
+.DS_Store

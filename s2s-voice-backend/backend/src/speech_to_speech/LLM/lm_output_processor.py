@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from queue import Queue
 
 from speech_to_speech.baseHandler import BaseHandler
+from speech_to_speech.LLM.utils import strip_markdown_for_speech
 from speech_to_speech.pipeline.events import AssistantTextEvent, TokenUsageEvent
 from speech_to_speech.pipeline.handler_types import LLMOut, TTSIn
 from speech_to_speech.pipeline.messages import EndOfResponse, LLMResponseChunk, TokenUsage, TTSInput
@@ -67,6 +68,7 @@ class LMOutputProcessor(BaseHandler[LLMOut, TTSIn]):
         logger.debug(f"LM processor: text='{lm_output.text}', tools={lm_output.tools}")
 
         if self.text_output_queue is not None:
+            # Chat transcript keeps the original markdown (the UI can render it).
             event = AssistantTextEvent(text=lm_output.text)
             if lm_output.tools:
                 event.tools = lm_output.tools
@@ -75,10 +77,12 @@ class LMOutputProcessor(BaseHandler[LLMOut, TTSIn]):
                 logger.debug(f"Sending to clients: text='{lm_output.text}' (no tools)")
             self.text_output_queue.put(event)
 
-        if lm_output.text:
-            logger.debug(f"Forwarding to TTS: '{lm_output.text}'")
+        # TTS gets markdown stripped so it doesn't read the markup aloud ("asterisk").
+        tts_text = strip_markdown_for_speech(lm_output.text)
+        if tts_text:
+            logger.debug(f"Forwarding to TTS: '{tts_text}'")
             yield TTSInput(
-                text=lm_output.text,
+                text=tts_text,
                 language_code=lm_output.language_code,
                 runtime_config=lm_output.runtime_config,
                 response=lm_output.response,

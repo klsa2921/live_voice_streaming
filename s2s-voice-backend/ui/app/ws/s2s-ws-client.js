@@ -632,6 +632,21 @@ export class S2sWsRealtimeClient extends EventTarget {
         // Acknowledged by server, nothing to do.
         break;
 
+      case "voxera.wake_state":
+        // Voxera extension (not OpenAI Realtime): the wake-word gate tells us
+        // whether the assistant is idle ("sleeping") or listening ("awake"), so
+        // the UI can reflect it. `enabled` is false when gating is off.
+        this.dispatchEvent(
+          new CustomEvent("wake", {
+            detail: {
+              enabled: !!event.enabled,
+              awake: !!event.awake,
+              transition: event.transition ?? "none",
+            },
+          }),
+        );
+        break;
+
       case "input_audio_buffer.speech_started":
         // User started speaking — stop any audio still playing OR queued, every
         // time. We clear unconditionally (not just when `_aiSpeaking`): after a

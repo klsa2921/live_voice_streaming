@@ -31,7 +31,7 @@ from transformers import (
 
 from speech_to_speech.api.openai_realtime.runtime_config import RuntimeConfig
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.LLM.chat import Chat, make_assistant_message, make_system_message, make_user_message
+from speech_to_speech.LLM.chat import Chat, make_assistant_message, make_system_message
 from speech_to_speech.LLM.tool_call.function_call import extract_function_calls_from_text
 from speech_to_speech.LLM.tool_call.function_tool import FunctionTool
 from speech_to_speech.LLM.tool_call.tool_prompt import END_CODE, ENTER_CODE, build_block_regex, build_tool_system_prompt
@@ -39,6 +39,7 @@ from speech_to_speech.LLM.utils import image_url_to_pil, remove_unspeechable, re
 from speech_to_speech.LLM.voice_prompt import build_voice_system_prompt
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import LLMIn, LLMOut
+from speech_to_speech.STT import language_selector
 from speech_to_speech.pipeline.messages import (
     EndOfResponse,
     GenerateResponseRequest,
@@ -398,8 +399,22 @@ class BaseLanguageModelHandler(BaseHandler[LLMIn, LLMOut], ABC):
         tool_choice = response.tool_choice if response and response.tool_choice else runtime_config.session.tool_choice
         self._apply_instructions(active_chat, instructions, tools, str(tool_choice) if tool_choice else None, ctx)
         language_code, lang_name = resolve_auto_language(language_code)
-        if lang_name and self.enable_lang_prompt:
-            active_chat.add_item(make_user_message(f"Please reply to my message in {lang_name}."))
+        # A UI-selected fixed language is an explicit user choice: always honor it,
+        # regardless of the enable_lang_prompt gate. In 'auto' mode fall back to the
+        # per-utterance detected language (opt-in via enable_lang_prompt).
+        forced_lang = language_selector.language_name()
+        lang_directive = forced_lang or (lang_name if self.enable_lang_prompt else None)
+        if lang_directive:
+            # System (not user) directive so the model silently obeys instead of
+            # acknowledging it ("Sure, I'll reply in Telugu…"). Forbid announcing the
+            # language so it just answers directly in the target language.
+            active_chat.add_item(
+                make_system_message(
+                    f"Always respond in {lang_directive}. Do not mention, announce, translate, or "
+                    f"comment on the language or any language switch — simply answer the user's "
+                    f"message directly and naturally in {lang_directive}."
+                )
+            )
 
         gen = self.cancel_scope.generation if self.cancel_scope else None
 

@@ -17,8 +17,13 @@ class ThreadManager:
 
     def start(self) -> None:
         for handler in self.handlers:
-            thread = threading.Thread(target=handler.run)
-            thread.daemon = False  # Ensure threads are waited for on shutdown
+            # Daemon threads so interpreter exit is never blocked by a handler
+            # stuck inside a network call (LLM responses.create up to ~20s,
+            # OmniVoice client.post up to ~60s) — stop_event is only checked
+            # between items, so such a handler can't observe it mid-request.
+            # stop()/wait() below still join cleanly on the normal path; daemon
+            # status only matters as a backstop for a wedged network call.
+            thread = threading.Thread(target=handler.run, name=type(handler).__name__, daemon=True)
             self.threads.append(thread)
             thread.start()
 

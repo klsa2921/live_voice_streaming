@@ -33,6 +33,12 @@ services:
 
     environment:
       HF_HOME: /root/.cache/huggingface
+      # Where uploaded OmniVoice reference clips are stored (persisted via the
+      # ./cache/voice_refs volume below, so they survive restarts).
+      OMNIVOICE_REF_DIR: /data/voice_refs
+      # LLM API key via env (NOT argv, which is visible in ps/docker inspect).
+      # The app reads it by default (see ResponsesApiLanguageModelHandlerArguments).
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
 
     # Persist model caches so restarts don't re-download.
     volumes:
@@ -42,6 +48,8 @@ services:
       - ./cache/torch:/root/.cache/torch
       # NLTK data (averaged_perceptron_tagger etc.) used by the TTS text frontend.
       - ./cache/nltk:/root/nltk_data
+      # Uploaded OmniVoice reference voices — persisted so they outlive restarts.
+      - ./cache/voice_refs:/data/voice_refs
 
     # Call the venv binary DIRECTLY. Do NOT use `uv run` here: at runtime it
     # re-resolves the env against the base image's conda Python 3.10 and breaks
@@ -62,13 +70,17 @@ services:
       # partial -> multiple responses to a single "hi".
       - --enable_live_transcription
       - "False"
+      # Emit each sentence to TTS as it completes (1) instead of buffering 3, so
+      # speech starts after the first sentence, not the whole reply.
+      - --stream_batch_sentences
+      - "${STREAM_BATCH_SENTENCES:-1}"
       # ---- VAD (turn detection) — tune via .env, no rebuild needed ----
       - --thresh
       - "${VAD_THRESH:-0.6}"
       - --min_silence_ms
       - "${VAD_MIN_SILENCE_MS:-700}"
       - --min_speech_ms
-      - "${VAD_MIN_SPEECH_MS:-500}"
+      - "${VAD_MIN_SPEECH_MS:-300}"
       - --speech_pad_ms
       - "${VAD_SPEECH_PAD_MS:-500}"
       # ---- STT: faster-whisper large-v3 (default is tiny.en, so pin it) ----
@@ -85,13 +97,33 @@ services:
       - ${KOKORO_MODEL:-hexgrad/Kokoro-82M}
       - --kokoro_voice
       - ${KOKORO_VOICE:-bm_fable}
+      # ---- TTS: OmniVoice remote service (only used when TTS=omnivoice) ----
+      # These flags are always passed but ignored unless --tts omnivoice is active.
+      # The omnivoice container must be on the same ${LLM_NETWORK} to resolve by name.
+      - --omnivoice_base_url
+      - ${OMNIVOICE_URL:-http://omnivoice:8001}
+      - --omnivoice_mode
+      - ${OMNIVOICE_MODE:-auto}
+      - --omnivoice_instruct
+      - ${OMNIVOICE_INSTRUCT:-american accent}
+      - --omnivoice_ref_audio
+      - ${OMNIVOICE_REF_AUDIO:-}
+      - --omnivoice_ref_text
+      - ${OMNIVOICE_REF_TEXT:-}
+      - --omnivoice_speed
+      - ${OMNIVOICE_SPEED:-1.0}
+      # Pause (ms) inserted after each sentence so they don't blur together.
+      # Bump toward 1000 for a longer gap; 0 disables.
+      - --omnivoice_inter_sentence_silence_ms
+      - "${OMNIVOICE_SILENCE_MS:-250}"
       # ---- LLM: vLLM's native Responses API (no bridge) ----
+      # NB: the API key is passed via `environment:` below (LLM_API_KEY), NOT on
+      # argv — argv is visible in `ps`/`docker inspect`. The app reads it from the
+      # env by default (see ResponsesApiLanguageModelHandlerArguments).
       - --llm_backend
       - responses-api
       - --model_name
       - ${LLM_MODEL:-gemma4}
-      - --responses_api_api_key
-      - ${LLM_API_KEY:-not-needed}
       - --responses_api_base_url
       - ${LLM_BASE_URL:-http://vllm-gemma:8000/v1}
 

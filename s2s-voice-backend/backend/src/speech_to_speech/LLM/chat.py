@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from typing import Any, Literal, Union
 
 from openai.types.realtime.conversation_item import (
@@ -77,6 +78,13 @@ class Chat:
         self.buffer: list[SupportedItem] = []
         self._pending_tool_calls: dict[str, RealtimeConversationItemFunctionCall] = {}
         self._user_turn_count: int = 0
+        # The same Chat is mutated from several threads (the STT transcription
+        # notifier, the async router, and the LLM pipeline handler). During a
+        # barge-in the LLM can be finishing turn N while the router appends turn
+        # N+1, so every composite mutation (append + counter + eviction) and every
+        # snapshot must be atomic. RLock because add_item() re-enters via
+        # append_tool_output().
+        self._lock = threading.RLock()
 
     def _evict_oldest_turn(self) -> None:
         """Remove items from the front until the next user message boundary."""
@@ -111,21 +119,22 @@ class Chat:
 
         Raises :class:`ChatItemError` if *call_id* is unknown.
         """
-        if self._has_call_id_in_buffer(call_id):
-            self._pending_tool_calls.pop(call_id, None)
-            self._mark_call_completed(call_id, output_item.status)
-            self.buffer.append(output_item)
-            return
+        with self._lock:
+            if self._has_call_id_in_buffer(call_id):
+                self._pending_tool_calls.pop(call_id, None)
+                self._mark_call_completed(call_id, output_item.status)
+                self.buffer.append(output_item)
+                return
 
-        if call_id in self._pending_tool_calls:
-            logger.info("Re-injecting evicted function_call for call_id=%s", call_id)
-            fc = self._pending_tool_calls.pop(call_id)
-            fc.status = "completed" if output_item.status is None else output_item.status
-            self.buffer.append(fc)
-            self.buffer.append(output_item)
-            return
+            if call_id in self._pending_tool_calls:
+                logger.info("Re-injecting evicted function_call for call_id=%s", call_id)
+                fc = self._pending_tool_calls.pop(call_id)
+                fc.status = "completed" if output_item.status is None else output_item.status
+                self.buffer.append(fc)
+                self.buffer.append(output_item)
+                return
 
-        raise ChatItemError(f"No function_call with call_id '{call_id}' found in conversation history.")
+            raise ChatItemError(f"No function_call with call_id '{call_id}' found in conversation history.")
 
     def init_chat(self, message: RealtimeConversationItemSystemMessage) -> None:
         self.init_chat_message = message
@@ -136,50 +145,53 @@ class Chat:
         Raises :class:`ChatItemError` if the item fails validation.
         """
 
-        if isinstance(item, RealtimeConversationItemSystemMessage):
-            item.id = _ensure_id(item.id, "sys")
-            self.init_chat(item)
-            logger.debug("Set system message via conversation item")
+        with self._lock:
+            if isinstance(item, RealtimeConversationItemSystemMessage):
+                item.id = _ensure_id(item.id, "sys")
+                self.init_chat(item)
+                logger.debug("Set system message via conversation item")
 
-        elif isinstance(item, RealtimeConversationItemUserMessage):
-            item.id = _ensure_id(item.id, "msg")
-            item.content = [
-                p
-                for p in item.content
-                if (p.type == "input_text" and p.text) or (p.type == "input_image" and p.image_url)
-            ]
-            if not item.content:
-                raise ChatItemError("Message has no supported content. Supported modalities: input_text, input_image.")
-            self.buffer.append(item)
-            self._user_turn_count += 1
-            logger.debug("Added user message to chat (%d parts)", len(item.content))
+            elif isinstance(item, RealtimeConversationItemUserMessage):
+                item.id = _ensure_id(item.id, "msg")
+                item.content = [
+                    p
+                    for p in item.content
+                    if (p.type == "input_text" and p.text) or (p.type == "input_image" and p.image_url)
+                ]
+                if not item.content:
+                    raise ChatItemError(
+                        "Message has no supported content. Supported modalities: input_text, input_image."
+                    )
+                self.buffer.append(item)
+                self._user_turn_count += 1
+                logger.debug("Added user message to chat (%d parts)", len(item.content))
 
-        elif isinstance(item, RealtimeConversationItemAssistantMessage):
-            item.id = _ensure_id(item.id, "msg")
-            item.content = [p for p in item.content if p.type == "output_text" and p.text]
-            if not item.content:
-                return item
-            self.buffer.append(item)
-            logger.debug("Added assistant message to chat (%d parts)", len(item.content))
+            elif isinstance(item, RealtimeConversationItemAssistantMessage):
+                item.id = _ensure_id(item.id, "msg")
+                item.content = [p for p in item.content if p.type == "output_text" and p.text]
+                if not item.content:
+                    return item
+                self.buffer.append(item)
+                logger.debug("Added assistant message to chat (%d parts)", len(item.content))
 
-        elif isinstance(item, RealtimeConversationItemFunctionCall):
-            item.id = _ensure_id(item.id, "fc")
-            item.call_id = _ensure_id(item.call_id, "call")
-            self._pending_tool_calls[item.call_id] = item
-            logger.debug("Added function_call to chat (call_id=%s)", item.call_id)
+            elif isinstance(item, RealtimeConversationItemFunctionCall):
+                item.id = _ensure_id(item.id, "fc")
+                item.call_id = _ensure_id(item.call_id, "call")
+                self._pending_tool_calls[item.call_id] = item
+                logger.debug("Added function_call to chat (call_id=%s)", item.call_id)
 
-        elif isinstance(item, RealtimeConversationItemFunctionCallOutput):
-            item.id = _ensure_id(item.id, "fco")
-            self.append_tool_output(item.call_id, item)
-            logger.debug("Added function_call_output to chat (call_id=%s)", item.call_id)
+            elif isinstance(item, RealtimeConversationItemFunctionCallOutput):
+                item.id = _ensure_id(item.id, "fco")
+                self.append_tool_output(item.call_id, item)
+                logger.debug("Added function_call_output to chat (call_id=%s)", item.call_id)
 
-        else:
-            raise ChatItemError(f"Unsupported item type: {getattr(item, 'type', None)}")
+            else:
+                raise ChatItemError(f"Unsupported item type: {getattr(item, 'type', None)}")
 
-        while self._user_turn_count > self.size:
-            self._evict_oldest_turn()
+            while self._user_turn_count > self.size:
+                self._evict_oldest_turn()
 
-        return item
+            return item
 
     def to_responses_api_chat(self) -> ResponseInputParam:
         """Serialize the full chat (system prompt + buffer) for the OpenAI Responses API."""
@@ -314,19 +326,25 @@ class Chat:
         return [m.model_dump() for m in messages]
 
     def copy(self) -> Chat:
-        """Return a shallow snapshot safe for concurrent read access."""
-        clone = Chat(self.size)
-        clone.init_chat_message = self.init_chat_message
-        clone.buffer = list(self.buffer)
-        clone._pending_tool_calls = dict(self._pending_tool_calls)
-        clone._user_turn_count = self._user_turn_count
-        return clone
+        """Return a shallow snapshot safe for concurrent read access.
+
+        Taken under the lock so a concurrent add_item/eviction can't be observed
+        half-applied (e.g. an appended item without its bumped turn count).
+        """
+        with self._lock:
+            clone = Chat(self.size)
+            clone.init_chat_message = self.init_chat_message
+            clone.buffer = list(self.buffer)
+            clone._pending_tool_calls = dict(self._pending_tool_calls)
+            clone._user_turn_count = self._user_turn_count
+            return clone
 
     def reset(self) -> None:
-        self.buffer = []
-        self.init_chat_message = None
-        self._pending_tool_calls = {}
-        self._user_turn_count = 0
+        with self._lock:
+            self.buffer = []
+            self.init_chat_message = None
+            self._pending_tool_calls = {}
+            self._user_turn_count = 0
 
     def strip_images(self) -> None:
         """Remove all image content parts from user messages in the buffer.
@@ -334,9 +352,10 @@ class Chat:
         Called after appending the assistant response so images don't persist
         across turns.
         """
-        for item in self.buffer:
-            if isinstance(item, RealtimeConversationItemUserMessage):
-                item.content = [p for p in item.content if p.type != "input_image"]
+        with self._lock:
+            for item in self.buffer:
+                if isinstance(item, RealtimeConversationItemUserMessage):
+                    item.content = [p for p in item.content if p.type != "input_image"]
 
 
 # ---------------------------------------------------------------------------

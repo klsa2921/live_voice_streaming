@@ -45,9 +45,11 @@ HEARTBEAT_SEC = int(os.environ.get("HEARTBEAT_SEC", "5"))   # advertised client 
 REAP_AFTER_SEC = int(os.environ.get("SESSION_REAP_SEC", "15"))  # silence before sweep
 
 # Stable across restarts or the hashed keys (and signed cookies) rotate and the
-# budget effectively resets. Set it as a Space secret. Falls back to a per-boot
-# random value (keys then only hold within one uptime).
-_HASH_SECRET = (os.environ.get("USAGE_HASH_SECRET", "").strip() or os.urandom(32).hex()).encode()
+# budget effectively resets — and multiple uvicorn workers would each hash the
+# same user differently. Set it as a Space secret. init() refuses to start metered
+# without it (unless ALLOW_EPHEMERAL_HASH_SECRET=1 for single-process local use).
+_HASH_SECRET_ENV = os.environ.get("USAGE_HASH_SECRET", "").strip()
+_HASH_SECRET = (_HASH_SECRET_ENV or os.urandom(32).hex()).encode()
 
 _lock = threading.Lock()
 _db_path: "Path | None" = None
@@ -111,6 +113,14 @@ def _connect() -> sqlite3.Connection:
 def init() -> None:
     """Create the schema. Call once at startup."""
     global _db_path
+    if not _HASH_SECRET_ENV and not os.environ.get("ALLOW_EPHEMERAL_HASH_SECRET"):
+        raise RuntimeError(
+            "USAGE_HASH_SECRET is required when metering is enabled: without a stable "
+            "secret the hashed budget keys and signed cookies rotate on every restart "
+            "(budgets reset) and differ across uvicorn workers (same user hashes to "
+            "different keys, so budgets don't add up). Set it as a Space secret, or set "
+            "ALLOW_EPHEMERAL_HASH_SECRET=1 for single-process local testing."
+        )
     _db_path = _resolve_db_path()
     with _lock, _connect() as con:
         con.execute(
@@ -152,16 +162,18 @@ def _spent_max(con, keys, day: str) -> int:
 
 
 def _add(con, keys, day: str, delta: int) -> None:
+    # Increment in one atomic SQL statement (not read-then-write): with >1 uvicorn
+    # worker the in-process _lock can't coordinate, so a read-modify-write would
+    # lost-update and let the budget be exceeded. `MAX(0, ...)` clamps refunds so
+    # spent never goes negative, matching the previous behaviour.
     now = int(time.time())
     for k in keys:
-        cur = _spent(con, k, day)
-        nxt = max(0, cur + delta)
         con.execute(
             """INSERT INTO usage_daily (user_key, day, spent_sec, updated_at)
-               VALUES (?, ?, ?, ?)
+               VALUES (?, ?, MAX(0, ?), ?)
                ON CONFLICT(user_key, day) DO UPDATE SET
-                   spent_sec = excluded.spent_sec, updated_at = excluded.updated_at""",
-            (k, day, nxt, now),
+                   spent_sec = MAX(0, spent_sec + ?), updated_at = ?""",
+            (k, day, delta, now, delta, now),
         )
 
 

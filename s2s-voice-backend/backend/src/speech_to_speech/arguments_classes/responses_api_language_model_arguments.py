@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -11,8 +12,14 @@ class ResponsesApiLanguageModelHandlerArguments(LanguageModelBaseArguments):
         metadata={"help": "The model to use with the OpenAI-compatible API. Default is 'gpt-5.4-mini'."},
     )
     responses_api_api_key: Optional[str] = field(
-        default=None,
-        metadata={"help": "API key used to authenticate access to the OpenAI-compatible API. Default is None."},
+        # Default from the environment so the key need not be passed on argv, where
+        # it's visible in `ps`/`docker inspect`. An explicit --responses_api_api_key
+        # still overrides. Deployments should set LLM_API_KEY via `environment:`.
+        default_factory=lambda: os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY"),
+        metadata={
+            "help": "API key for the OpenAI-compatible API. Defaults to the LLM_API_KEY or "
+            "OPENAI_API_KEY environment variable so it need not be passed on the command line."
+        },
     )
     responses_api_base_url: Optional[str] = field(
         default=None,

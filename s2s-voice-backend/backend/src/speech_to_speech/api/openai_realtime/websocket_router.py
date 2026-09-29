@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from queue import Empty, Queue
@@ -7,7 +8,9 @@ from threading import Event as ThreadingEvent
 from typing import Any, Callable, Optional, TypeVar
 
 import numpy as np
-from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, File, Form, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from openai.types.realtime import (
     ConversationItemCreateEvent,
     InputAudioBufferAppendEvent,
@@ -32,6 +35,9 @@ from speech_to_speech.pipeline.queue_types import AudioInItem, AudioOutItem, Tex
 
 logger = logging.getLogger(__name__)
 MAX_AUDIO_BATCH_BYTES = 6400
+# If should_listen stays cleared this long with nothing playing and no active
+# response, the send-loop watchdog force-recovers it (self-heals a barge-in lock-out).
+SHOULD_LISTEN_TIMEOUT_S = 15.0
 QItem = TypeVar("QItem")
 
 
@@ -55,6 +61,11 @@ def _keep_user_text_event(item: Any) -> bool:
     return isinstance(item, (SpeechStoppedEvent, TokenUsageEvent))
 
 
+def _keep_pipeline_control(item: Any) -> bool:
+    """Preserve lifecycle sentinels when draining internal queues; drop data."""
+    return isinstance(item, PipelineControlMessage) or (isinstance(item, bytes) and item == PIPELINE_END)
+
+
 def create_app(
     service: RealtimeService,
     input_queue: Queue[AudioInItem],
@@ -64,7 +75,13 @@ def create_app(
     response_playing: ThreadingEvent | None,
     cancel_scope: CancelScope | None,
     stop_event: ThreadingEvent,
+    internal_queues: list[Queue[Any]] | None = None,
 ) -> FastAPI:
+    # Intermediate pipeline queues (LLM -> LM processor -> TTS) that must be
+    # drained on a session boundary so a previous session's leftover text/audio
+    # isn't synthesized into the next one. output_queue/text_output_queue are the
+    # edge queues, already handled below; these are the ones between them.
+    internal_queues = internal_queues or []
 
     def _flush_queue(q: Queue[QItem], *, preserve: Callable[[QItem], bool] | None = None) -> None:
         """Drain a queue, optionally preserving items matching *preserve*.
@@ -87,12 +104,23 @@ def create_app(
                     q.queue.appendleft(item)
                 q.not_empty.notify(len(preserved))
 
+    def _flush_internal_queues() -> None:
+        """Drop leftover LLM->TTS work (queued sentences of a cancelled or previous
+        response) so it isn't synthesized after a cancel / barge-in / session
+        boundary. Lifecycle sentinels (SESSION_END, PIPELINE_END) are preserved."""
+        for q in internal_queues:
+            _flush_queue(q, preserve=_keep_pipeline_control)
+
     def clean_session(preserve: Callable[[Any], bool] | None = None) -> None:
         # Invalidate in-flight LLM/TTS work (cooperative cancel via is_stale), then
         # flush queues. reset() clears discarding only; generation stays bumped.
         # Blocking HTTP reads are not interrupted here; see ResponsesApiModelHandler.process.
         if cancel_scope:
             cancel_scope.cancel()
+        # Drain the intermediate LLM->TTS queues FIRST (dropping any leftover
+        # sentences of the previous response), then the edge audio/text queues, so
+        # nothing already queued gets synthesized after the boundary.
+        _flush_internal_queues()
         _flush_queue(output_queue, preserve=preserve)
         _flush_queue(text_output_queue, preserve=preserve)
         if response_playing:
@@ -133,6 +161,17 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
 
+    # The web UI is served from a different origin than this backend, so the browser
+    # needs CORS headers to READ responses (e.g. the voice-profile list). Allow all
+    # origins — this is a self-hosted tool with no cookie auth, so the exposure is the
+    # same as the WebSocket already being reachable.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
     @app.websocket("/v1/realtime")
     async def realtime_endpoint(ws: WebSocket) -> None:
         await ws.accept()
@@ -160,6 +199,9 @@ def create_app(
 
         try:
             await _send_event(ws, service.build_session_created(session_id))
+            # Tell the UI the initial wake state so it can render "sleeping" (say
+            # "Hey Voxera") vs "listening" from the moment it connects.
+            await _send_event(ws, service.build_wake_state(session_id, "init"))
 
             while not stop_event.is_set():
                 try:
@@ -207,6 +249,7 @@ def create_app(
                     was_active = service._state(session_id).in_response
                     if was_active and cancel_scope:
                         cancel_scope.cancel()
+                    _flush_internal_queues()
                     _flush_queue(output_queue, preserve=_keep_audio_sentinel)
                     _flush_queue(text_output_queue, preserve=_keep_user_text_event)
                     events = service.handle_response_cancel(session_id)
@@ -243,6 +286,72 @@ def create_app(
             stt_selector.set_engine(name)
         return {"engine": stt_selector.get_engine()}
 
+    @app.get("/v1/tts_engine")
+    async def tts_engine_endpoint(name: str | None = None) -> dict[str, Any]:
+        """Live-switch the TTS engine (only effective with --tts switchable).
+        The UI hits this fire-and-forget when its TTS engine dropdown changes."""
+        from speech_to_speech.TTS import tts_selector
+
+        logger.info("/v1/tts_engine requested name=%r (switchable=%s)", name, tts_selector.is_switchable())
+        if name:
+            tts_selector.set_engine(name)
+        return {"engine": tts_selector.get_engine(), "switchable": tts_selector.is_switchable()}
+
+    @app.post("/v1/tts_voice_profile")
+    async def tts_voice_profile_save(
+        name: str = Form(...),
+        ref_audio: UploadFile = File(...),
+        ref_text: str = Form(""),
+    ) -> dict[str, Any]:
+        """Create/replace a named OmniVoice voice profile (name + clip + transcript)
+        and make it active. Takes effect on the next reply when --tts is omnivoice
+        or switchable."""
+        from speech_to_speech.TTS import voice_ref_store
+
+        data = await ref_audio.read()
+        logger.info(
+            "/v1/tts_voice_profile received: name=%r file=%r (%d bytes), ref_text=%r",
+            name, ref_audio.filename, len(data), (ref_text or "")[:60],
+        )
+        return voice_ref_store.save_profile(name, data, ref_audio.filename or "ref.wav", ref_text)
+
+    @app.post("/v1/tts_voice_profile/import")
+    async def tts_voice_profile_import(
+        file: UploadFile = File(...),
+        name: str = Form(""),
+    ) -> Any:
+        """Create/replace an OmniVoice voice profile from a Voicebox export zip
+        (manifest.json + samples.json + samples/*.wav) and make it active. The
+        profile name comes from the manifest unless `name` overrides it."""
+        from speech_to_speech.TTS import voice_ref_store
+
+        data = await file.read()
+        logger.info("/v1/tts_voice_profile/import received: file=%r (%d bytes), name=%r", file.filename, len(data), name)
+        try:
+            return voice_ref_store.import_voicebox_zip(data, name)
+        except ValueError as e:
+            logger.warning("Voice profile import rejected: %s", e)
+            return JSONResponse(status_code=400, content={"error": str(e)})
+
+    @app.post("/v1/tts_voice_profile/select")
+    async def tts_voice_profile_select(name: str = Form("")) -> dict[str, Any]:
+        """Activate a saved profile by name (empty name clears the active profile)."""
+        from speech_to_speech.TTS import voice_ref_store
+
+        return voice_ref_store.set_active(name)
+
+    @app.post("/v1/tts_voice_profile/delete")
+    async def tts_voice_profile_delete(name: str = Form(...)) -> dict[str, Any]:
+        from speech_to_speech.TTS import voice_ref_store
+
+        return voice_ref_store.delete_profile(name)
+
+    @app.get("/v1/tts_voice_profiles")
+    async def tts_voice_profiles_list() -> dict[str, Any]:
+        from speech_to_speech.TTS import voice_ref_store
+
+        return voice_ref_store.status()
+
     @app.get("/v1/stt_language")
     async def stt_language_endpoint(name: str | None = None) -> dict[str, Any]:
         """Live-switch the transcription language. The UI hits this fire-and-forget
@@ -256,8 +365,33 @@ def create_app(
     async def _send_loop() -> None:
         """Poll pipeline output queues and send to each connected client."""
         pending_output_item = None
+        last_listen_ok = time.monotonic()
         while not stop_event.is_set():
             try:
+                # Watchdog: recover a stuck 'should_listen'. It is legitimately clear
+                # only briefly (end-of-speech -> STT/LLM -> playback). If it stays clear
+                # with nothing playing and no active response, a barge-in/cancel left the
+                # pipeline locked out — force it back so the user isn't stuck muted.
+                now = time.monotonic()
+                if should_listen.is_set():
+                    last_listen_ok = now
+                else:
+                    playing = response_playing.is_set() if response_playing else False
+                    in_resp = (
+                        service._state(app.state.active_session).in_response
+                        if app.state.active_session
+                        else False
+                    )
+                    if not playing and not in_resp and (now - last_listen_ok) > SHOULD_LISTEN_TIMEOUT_S:
+                        logger.warning(
+                            "Watchdog: should_listen stuck clear for %.1fs — recovering listening",
+                            now - last_listen_ok,
+                        )
+                        should_listen.set()
+                        if cancel_scope:
+                            cancel_scope.response_done()
+                        last_listen_ok = now
+
                 # Process text events first (speech_started cancels active response)
                 if text_output_queue:
                     try:
@@ -291,13 +425,24 @@ def create_app(
                                 else None
                             )
                             if active_cfg is None or active_cfg.interrupt_response_enabled:
-                                if cancel_scope:
-                                    cancel_scope.cancel()
-                                _flush_queue(output_queue, preserve=_keep_audio_sentinel)
-                                _flush_queue(text_output_queue, preserve=_keep_user_text_event)
-                                if response_playing and response_playing.is_set():
-                                    response_playing.clear()
-                                logger.info("Speech during response: cancelled, queue flushed")
+                                try:
+                                    if cancel_scope:
+                                        cancel_scope.cancel()
+                                    # Drop leftover queued sentences too, or the TTS
+                                    # keeps synthesizing the old response after barge-in.
+                                    _flush_internal_queues()
+                                    _flush_queue(output_queue, preserve=_keep_audio_sentinel)
+                                    _flush_queue(text_output_queue, preserve=_keep_user_text_event)
+                                    if response_playing and response_playing.is_set():
+                                        response_playing.clear()
+                                    logger.info("Speech during response: cancelled, queues flushed")
+                                except Exception as e:
+                                    # Never leave the pipeline half-cancelled: keep listening
+                                    # so the user isn't muted, and clear the discard guard.
+                                    logger.error("Barge-in cancel failed, restoring safe state: %s", e)
+                                    should_listen.set()
+                                    if cancel_scope:
+                                        cancel_scope.response_done()
                             else:
                                 logger.info("Speech during response: interrupt_response disabled, ignoring")
                     except Empty:
@@ -426,6 +571,7 @@ def create_app(
         def _on_cancel_response() -> None:
             if cancel_scope:
                 cancel_scope.cancel()
+            _flush_internal_queues()
             _flush_queue(output_queue, preserve=_keep_audio_sentinel)
             _flush_queue(text_output_queue, preserve=_keep_user_text_event)
             if response_playing:

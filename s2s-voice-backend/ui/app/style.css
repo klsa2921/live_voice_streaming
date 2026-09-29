@@ -1,50 +1,93 @@
-:root {
-  --bg: #0a0b10;
-  --bg-elev: #13151c;
-  --bg-elev-2: #1b1e29;
-  --border: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --text: #f5f6fa;
-  --text-dim: rgba(245, 246, 250, 0.65);
-  --text-faint: rgba(245, 246, 250, 0.42);
+/* ============================================================================
+ * Voxera — "Nebula" visual system
+ * ----------------------------------------------------------------------------
+ * A complete visual rebuild. Where the old look was strictly monochrome with a
+ * single coloured orb, Nebula is a vivid, cosmic canvas: a drifting aurora
+ * behind everything, frosted-glass surfaces, and a signature violet→cyan→pink
+ * gradient that threads through the primary actions. The orb is the star — a
+ * luminous plasma sphere that reacts, live, to BOTH voices:
+ *   • yours      — via --user-level, averaged from the five live mic bands
+ *   • the reply  — via --ai-audio-level, the assistant's output level
+ *
+ * Every class/id/state the JS drives is preserved (see the DOM contract):
+ * the nine .state-* classes on .circle, the body classes, the --bar0..4 /
+ * --ai-audio-level hooks on :root (with ,0 fallbacks so the orb rests calmly
+ * when they're removed), the gate-arc dash geometry, and [hidden]/:disabled.
+ * ========================================================================== */
 
-  --accent: #8b7dff;
+:root {
+  /* ── Canvas ─────────────────────────────────────────────────────────── */
+  --bg: #070510;
+  --bg-2: #0b0918;
+  --bg-3: #100c22;
+
+  /* Frosted-glass surfaces (translucent — they sit over the aurora). */
+  --surface: rgba(255, 255, 255, 0.045);
+  --surface-2: rgba(255, 255, 255, 0.075);
+  --surface-3: rgba(255, 255, 255, 0.11);
+  /* Opaque fallbacks for controls that can't be see-through (native inputs). */
+  --solid: #140f28;
+  --solid-2: #1b1536;
+
+  --border: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  --text: #f4f2ff;
+  --text-dim: rgba(244, 242, 255, 0.66);
+  --text-faint: rgba(244, 242, 255, 0.4);
+
+  /* ── Signature gradient (the new pop of colour, used across chrome) ──── */
+  --c-violet: #9a6bff;
+  --c-indigo: #6b5cff;
+  --c-cyan: #22d3ee;
+  --c-pink: #ff5ca8;
+  --c-amber: #fbbf24;
+  --grad: linear-gradient(135deg, var(--c-violet) 0%, var(--c-indigo) 42%, var(--c-cyan) 100%);
+  --grad-hot: linear-gradient(120deg, var(--c-pink) 0%, var(--c-violet) 55%, var(--c-cyan) 100%);
+  --grad-text: linear-gradient(100deg, #c4b5ff 0%, #8ce8ff 55%, #ffb0d8 100%);
+
+  /* ── Voice (the orb's per-state hues) ───────────────────────────────── */
+  --accent: #9a6bff;
   --accent-2: #22d3ee;
   --listening: #22d3ee;
-  --speaking: #8b7dff;
-  --processing: #f59e0b;
-  --error: #ff6a75;
+  --speaking: #9a6bff;
+  --processing: #fbbf24;
+  --error: #ff6a86;
   --success: #34d399;
 
-  /* Mono is the "machine voice": reserved for system text the app emits —
-   * the orb's status caption, tool calls, the transport tag. Body/UI stays
-   * Inter. */
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
-
-  /* Thesis: color belongs to the voice. The chrome is monochrome; saturated
-   * hue appears only on the orb and on these tiny role echoes, which mirror
-   * the orb's own state colors (you listening = cyan, assistant = violet,
-   * tool = amber) so the transcript reads in the same color language. */
+  /* Role echoes (mirror the orb's state colours in the transcript). */
   --voice-user: var(--accent-2);
   --voice-assistant: var(--accent);
   --voice-tool: var(--processing);
 
-  /* Smoothed mic RMS in [0..1], updated every frame from JS while a session
-   * is active. Used by audio-reactive circle states. */
-  --audio-level: 0;
-  /* Five log-spaced frequency bands extracted from the mic analyser;
-   * drive each bar's height independently for a real "spectrum" feel. */
+  /* ── Live audio hooks (written by JS on :root; keep ,0 fallbacks) ───── */
   --bar0: 0;
   --bar1: 0;
   --bar2: 0;
   --bar3: 0;
   --bar4: 0;
+  /* Aggregate of the five mic bands → a single "how loud are you" scalar in
+   * roughly 0..1. Recomputed live because --bar* update every frame. This is
+   * what makes the orb visibly breathe on the USER's voice. */
+  --user-level: calc(
+    (var(--bar0, 0) + var(--bar1, 0) + var(--bar2, 0) + var(--bar3, 0) + var(--bar4, 0)) / 5
+  );
 
-  --radius-sm: 8px;
-  --radius-md: 14px;
-  --radius-lg: 22px;
+  --font: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
 
-  --shadow-soft: 0 10px 40px rgba(0, 0, 0, 0.35);
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 24px;
+
+  --shadow-soft: 0 18px 60px rgba(0, 0, 0, 0.55);
+  --shadow-glass: 0 12px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+
+  --blur: saturate(1.5) blur(22px);
+
+  /* Width of the docked conversation sidebar on desktop (>= 601px). */
+  --dock-width: 372px;
 
   color-scheme: dark;
 }
@@ -60,13 +103,62 @@ body {
   height: 100%;
 }
 
+/* The universal hide — kept load-bearing. The JS toggles the `hidden`
+ * attribute on many elements; this must win over any component's display. */
+[hidden] {
+  display: none !important;
+}
+.hidden {
+  display: none !important;
+}
+
 body {
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: radial-gradient(ellipse at 50% 20%, #1a1c28 0%, var(--bg) 60%);
+  font-family: var(--font);
   color: var(--text);
   min-height: 100vh;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  background-color: var(--bg);
+  position: relative;
+}
+
+/* ── The aurora ──────────────────────────────────────────────────────────
+ * A layered nebula painted with several soft radial blooms, plus a slowly
+ * drifting overlay so the canvas feels alive without competing with the orb.
+ * Fixed so it never scrolls; pointer-events off so it's purely decorative. */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  inset: -20% -10% -10% -10%;
+  z-index: -2;
+  pointer-events: none;
+}
+body::before {
+  background:
+    radial-gradient(42vw 42vw at 18% 12%, rgba(154, 107, 255, 0.28), transparent 60%),
+    radial-gradient(38vw 38vw at 85% 22%, rgba(34, 211, 238, 0.2), transparent 62%),
+    radial-gradient(44vw 44vw at 72% 88%, rgba(255, 92, 168, 0.18), transparent 60%),
+    radial-gradient(50vw 50vw at 30% 82%, rgba(107, 92, 255, 0.16), transparent 64%),
+    var(--bg);
+}
+body::after {
+  background:
+    radial-gradient(30vw 30vw at 60% 40%, rgba(154, 107, 255, 0.14), transparent 60%),
+    radial-gradient(28vw 28vw at 25% 55%, rgba(34, 211, 238, 0.12), transparent 60%);
+  animation: aurora-drift 26s ease-in-out infinite alternate;
+  z-index: -1;
+  mix-blend-mode: screen;
+}
+@keyframes aurora-drift {
+  0% { transform: translate3d(-3%, -2%, 0) scale(1.05); }
+  50% { transform: translate3d(4%, 3%, 0) scale(1.12); }
+  100% { transform: translate3d(-2%, 4%, 0) scale(1.06); }
+}
+/* A faint film grain / vignette to keep the darks rich. */
+body {
+  background-image: radial-gradient(120% 90% at 50% 0%, transparent 55%, rgba(0, 0, 0, 0.45) 100%);
 }
 
 button {
@@ -77,9 +169,11 @@ a {
   color: var(--text);
   text-decoration: none;
   border-bottom: 1px solid var(--border-strong);
+  transition: color 0.15s, border-color 0.15s;
 }
 a:hover {
-  border-bottom-color: var(--text);
+  color: #fff;
+  border-bottom-color: var(--c-cyan);
 }
 
 #app {
@@ -88,24 +182,22 @@ a:hover {
   min-height: 100vh;
 }
 
-.hidden {
-  display: none !important;
+/* Shared gradient-text helper. */
+.grad-text {
+  background: var(--grad-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 /* ─── Topbar ──────────────────────────────────────────────────────────── */
 
-/* Topbar is just a floating row of controls over the stage - no
- * separator line, no background. Same story for the footer. Keeps the
- * app feeling like one continuous canvas. */
 .topbar {
   display: flex;
-  /* Top-align so the right control cluster sits up with the title instead of
-   * floating to the vertical middle of the tall identity block. */
   align-items: flex-start;
   justify-content: space-between;
-  padding: 18px 28px;
-  /* Default stacking (below the conversation panel, z 200) so the panel drawer
-   * covers the controls when it's open. */
+  padding: 20px 30px;
+  gap: 16px;
 }
 
 .brand {
@@ -117,73 +209,56 @@ a:hover {
   letter-spacing: 0.01em;
   color: var(--text-dim);
 }
-
-/* Transport tag rides the wordmark as a system label, not prose — mono,
- * dimmed, the only mono in the topbar. */
 .brand-tag {
   font-family: var(--font-mono);
   font-weight: 500;
   font-size: 11px;
   letter-spacing: 0.02em;
-  opacity: 0.55;
+  opacity: 0.6;
 }
-
 .brand .brand-logo {
   width: 26px;
   height: 26px;
   object-fit: contain;
   flex: none;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45));
-  transition: transform 0.2s ease;
+  filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.5));
+  transition: transform 0.25s ease;
 }
 .brand .brand-logo:hover {
-  transform: translateY(-1px) rotate(-2deg);
+  transform: translateY(-1px) rotate(-3deg) scale(1.05);
 }
 
-/* Narrow viewports (typically the mobile shell iframe and phone-sized
-   browser windows): the full product name pushes the topbar's right
-   cluster off-screen. Keep the logo as the brand cue and drop the
-   wordmark - the orb already gives enough context. */
 @media (max-width: 600px) {
-  /* The full identity stack is too tall for a phone topbar. Show only the
-   * title + (i); the popup carries the blurb, credits and pipeline.
-   * `.brand` prefix raises specificity so this beats the later base
-   * `.ident-meta { display: flex }` rule regardless of source order. */
   .brand .ident-blurb,
   .brand .ident-meta {
     display: none;
   }
   .ident-title {
-    font-size: 18px;
+    font-size: 19px;
   }
-  /* (i) moves into the right-hand control cluster on phones, leaving the
-   * title alone on the left. */
   .brand .about-btn {
     display: none;
   }
   .about-btn-mobile {
     display: inline-flex;
   }
-  /* Keep phone icons at the current compact size — the desktop bump above
-   * shouldn't leak into the mobile topbar. */
   .topbar-right .icon-btn {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
   }
   .topbar-right .icon-btn svg {
     width: 18px;
     height: 18px;
   }
-  /* Keep the account control compact on phones: avatar-only chip, shorter pill. */
   .account-chip {
-    height: 36px;
+    height: 38px;
     padding: 0 6px;
   }
   .account-handle {
     display: none;
   }
   .signin-pill {
-    height: 36px;
+    height: 38px;
     padding: 0 12px;
   }
 }
@@ -194,9 +269,7 @@ a:hover {
   gap: 10px;
 }
 
-/* The HF user pill: compact avatar + handle. Rendered as a flex row so
- * the avatar stays aligned with the text baseline even when the text
- * wraps on narrow viewports. */
+/* HF avatar pill (legacy identity credit). */
 .hf-user {
   display: inline-flex;
   align-items: center;
@@ -205,19 +278,18 @@ a:hover {
   color: var(--text-dim);
   padding: 4px 10px 4px 4px;
   border-radius: 999px;
-  background: var(--bg-elev);
+  background: var(--surface);
   border: 1px solid var(--border);
   line-height: 1;
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
 }
-
 .hf-avatar {
   width: 24px;
   height: 24px;
   border-radius: 50%;
   object-fit: cover;
-  background: color-mix(in srgb, var(--accent) 25%, var(--bg-elev-2));
-  /* Hidden until an actual URL loads (see `setHfAvatar` in main.ts).
-   * Keeps the initial login flash from showing a broken image icon. */
+  background: color-mix(in srgb, var(--accent) 25%, var(--solid));
   opacity: 0;
   transition: opacity 0.25s ease;
   flex: none;
@@ -225,17 +297,12 @@ a:hover {
 .hf-avatar.loaded {
   opacity: 1;
 }
-
 .hf-user-name {
   white-space: nowrap;
 }
 
-/* ─── Transport pill ──────────────────────────────────────────────
- * Surface the actual network path WebRTC picked for the robot peer
- * connection (LAN, direct-through-NAT, or TURN-relayed). Lets the
- * user spot at a glance when audio is going through the internet
- * instead of staying on-prem.
- */
+/* ─── Transport pill ────────────────────────────────────────────────────
+ * Surfaces the WebRTC path (LAN / direct / relayed). Now a glass pill. */
 .transport-pill {
   display: inline-flex;
   align-items: center;
@@ -243,27 +310,25 @@ a:hover {
   font-size: 12px;
   font-weight: 500;
   letter-spacing: 0.02em;
-  padding: 5px 10px;
+  padding: 6px 11px;
   border-radius: 999px;
-  background: var(--bg-elev);
+  background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-dim);
   user-select: none;
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
-
 .transport-pill .transport-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 25%, transparent),
+    0 0 8px currentColor;
   flex: none;
 }
-
-/* Bitrate readout sits after the kind label. Dimmer + monospace so the
- * kind (LAN / Direct / Relayed) stays the primary info and the numbers
- * don't wiggle the layout as digits change. */
 .transport-pill .transport-bitrate {
   font-family: var(--font-mono);
   font-size: 11px;
@@ -276,88 +341,94 @@ a:hover {
 .transport-pill .transport-bitrate:empty {
   display: none;
 }
-
 .transport-pill.transport-checking {
   color: var(--text-dim);
 }
 .transport-pill.transport-checking .transport-dot {
   animation: transport-blink 1.2s ease-in-out infinite;
 }
-
 .transport-pill.transport-lan {
   color: #4ade80;
-  border-color: color-mix(in srgb, #4ade80 35%, var(--border));
-  background: color-mix(in srgb, #4ade80 10%, var(--bg-elev));
+  border-color: color-mix(in srgb, #4ade80 40%, var(--border));
+  background: color-mix(in srgb, #4ade80 12%, var(--surface));
 }
-
 .transport-pill.transport-direct {
   color: #60a5fa;
-  border-color: color-mix(in srgb, #60a5fa 35%, var(--border));
-  background: color-mix(in srgb, #60a5fa 10%, var(--bg-elev));
+  border-color: color-mix(in srgb, #60a5fa 40%, var(--border));
+  background: color-mix(in srgb, #60a5fa 12%, var(--surface));
 }
-
 .transport-pill.transport-relay {
   color: #fbbf24;
-  border-color: color-mix(in srgb, #fbbf24 35%, var(--border));
-  background: color-mix(in srgb, #fbbf24 10%, var(--bg-elev));
+  border-color: color-mix(in srgb, #fbbf24 40%, var(--border));
+  background: color-mix(in srgb, #fbbf24 12%, var(--surface));
 }
-
 @keyframes transport-blink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
 
+/* ─── Icon buttons ──────────────────────────────────────────────────────── */
 .icon-btn {
-  background: var(--bg-elev);
+  background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-dim);
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: var(--radius-sm);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  transition: background 0.16s, color 0.16s, border-color 0.16s, transform 0.12s, box-shadow 0.16s;
 }
 .icon-btn:hover {
-  background: var(--bg-elev-2);
+  background: var(--surface-2);
   color: var(--text);
   border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
-/* Topbar control cluster reads a touch bigger on desktop. Phones keep the
- * compact 36px (reset in the mobile media query). */
+.icon-btn:active {
+  transform: translateY(0);
+}
+.icon-btn:focus-visible {
+  outline: 2px solid var(--c-cyan);
+  outline-offset: 2px;
+}
 .topbar-right .icon-btn {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
 }
 .topbar-right .icon-btn svg {
   width: 20px;
   height: 20px;
 }
 
-/* ─── Account (HF login chip + sign-in pill + popover) ─────────────────────── */
+/* ─── Account (HF login chip + sign-in pill + popover) ─────────────────── */
 .account {
   position: relative;
   display: inline-flex;
   align-items: center;
 }
-/* Signed-out: a compact pill that reads as the primary affordance. */
 .signin-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 40px;
-  padding: 0 14px;
+  height: 42px;
+  padding: 0 16px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elev);
-  color: var(--text);
+  border: 1px solid transparent;
+  background: var(--grad);
+  color: #0b0714;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   text-decoration: none;
-  transition: background 0.15s, border-color 0.15s;
+  box-shadow: 0 6px 20px rgba(154, 107, 255, 0.35);
+  transition: filter 0.15s, transform 0.12s, box-shadow 0.15s;
 }
 .signin-pill svg {
   width: 16px;
@@ -365,14 +436,15 @@ a:hover {
   flex: none;
 }
 .signin-pill:hover {
-  background: var(--bg-elev-2);
-  border-color: var(--text);
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px rgba(154, 107, 255, 0.45);
+  border-color: transparent;
 }
-/* Narrow viewports: collapse the pill to an icon-only square. */
 @media (max-width: 800px) {
   .signin-pill {
     gap: 0;
-    width: 40px;
+    width: 42px;
     padding: 0;
     justify-content: center;
   }
@@ -380,40 +452,42 @@ a:hover {
     display: none;
   }
 }
-/* Signed-in: avatar + handle chip. */
 .account-chip {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 40px;
-  padding: 0 10px 0 6px;
+  height: 42px;
+  padding: 0 12px 0 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--bg-elev);
+  background: var(--surface);
   color: var(--text-dim);
   cursor: pointer;
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 .account-chip:hover {
-  background: var(--bg-elev-2);
+  background: var(--surface-2);
   color: var(--text);
   border-color: var(--border-strong);
 }
 .account-avatar {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   object-fit: cover;
   flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .account-avatar-fallback {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--bg-elev-2);
-  color: var(--text);
+  background: var(--grad);
+  color: #0b0714;
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 800;
 }
 .account-handle {
   font-size: 13px;
@@ -425,28 +499,28 @@ a:hover {
 }
 .account-pro {
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  padding: 2px 5px;
-  border-radius: 5px;
-  background: var(--text);
-  color: var(--bg);
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--grad);
+  color: #0b0714;
 }
-/* Org "Team" badge: same pill as PRO, accent-coloured so it reads as
- * unlimited without claiming a paid PRO subscription. */
 .account-team {
-  background: var(--accent);
-  color: var(--bg);
+  background: linear-gradient(120deg, var(--c-cyan), var(--c-indigo));
+  color: #041016;
 }
 .account-pop {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 10px);
   right: 0;
-  min-width: 200px;
+  min-width: 212px;
   padding: 6px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-strong);
-  background: var(--bg-elev);
+  background: color-mix(in srgb, var(--bg-3) 82%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   box-shadow: var(--shadow-soft);
   z-index: 50;
 }
@@ -465,13 +539,17 @@ a:hover {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 0;
   font-size: 12px;
   color: var(--text-dim);
 }
 .account-tier {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--text);
+}
+.account-remaining {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
 }
 .account-pop-link {
   display: block;
@@ -480,10 +558,11 @@ a:hover {
   color: var(--text-dim);
   font-size: 13px;
   text-decoration: none;
+  border-bottom: none;
   transition: background 0.15s, color 0.15s;
 }
 .account-pop-link:hover {
-  background: var(--bg-elev-2);
+  background: var(--surface-2);
   color: var(--text);
 }
 .account-signout {
@@ -493,42 +572,41 @@ a:hover {
   border-radius: 0 0 var(--radius-sm) var(--radius-sm);
 }
 
-/* ─── Daily-limit modal ────────────────────────────────────────────────────── */
+/* ─── Daily-limit modal ─────────────────────────────────────────────────── */
 .limit-modal {
-  width: min(400px, 92vw);
+  width: min(410px, 92vw);
 }
 .limit-card {
   position: relative;
   align-items: center;
   text-align: center;
   gap: 14px;
-  padding: 34px 28px 26px;
+  padding: 36px 30px 28px;
 }
 .limit-close {
   position: absolute;
   top: 12px;
   right: 12px;
 }
-/* HF smiling face (brand yellow) on a neutral badge — friendly, not a stop sign.
- * The logo is the single pop of colour, so the badge itself stays quiet. */
 .limit-badge {
-  width: 66px;
-  height: 66px;
+  width: 70px;
+  height: 70px;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  margin: 2px auto 2px;
-  background: var(--bg-elev-2);
+  margin: 2px auto;
+  background: var(--surface-2);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 0 0 6px rgba(255, 210, 30, 0.06);
+  box-shadow: 0 0 0 8px rgba(255, 210, 30, 0.07), 0 10px 30px rgba(0, 0, 0, 0.4);
 }
 .limit-badge .hf-logo {
-  width: 46px;
+  width: 48px;
   height: auto;
 }
 .limit-title {
   margin: 0;
-  font-size: 20px;
+  font-family: var(--font-display);
+  font-size: 21px;
   font-weight: 700;
   letter-spacing: 0;
 }
@@ -561,30 +639,36 @@ a:hover {
 }
 
 /* ─── Stage ───────────────────────────────────────────────────────────── */
-
 .stage {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 24px 24px 32px;
-  gap: 20px;
+  gap: 22px;
 }
 
-/* ─── Central circle ──────────────────────────────────────────────────── */
-
-/* Wraps the orb and its two side controls so they stay aligned on one row. */
+/* ─── Central orb ─────────────────────────────────────────────────────────
+ * Layer stack (back → front):
+ *   .circle-glow       — big blurred aura, reacts to level
+ *   .circle::before    — rotating conic halo (signature multi-hue ring)
+ *   .circle-ring-outer — reactive outer ring
+ *   .circle-ring       — reactive inner ring
+ *   .circle-core       — glass plasma sphere (+ ::before iridescent sheen)
+ *   .circle-indicator  — the state glyph / bars
+ * The whole thing keys off --glow (state hue, set per .state-* class) and the
+ * two live levels (--user-level, --ai-audio-level). */
 .orb-wrap {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(18px, 3vw, 32px);
+  gap: clamp(18px, 3vw, 34px);
 }
 
 .circle {
   position: relative;
-  width: clamp(220px, 38vw, 320px);
+  width: clamp(220px, 38vw, 336px);
   aspect-ratio: 1 / 1;
   border-radius: 50%;
   border: none;
@@ -597,7 +681,6 @@ a:hover {
   color: var(--glow, var(--accent));
   transition: transform 0.18s ease, filter 0.18s ease;
   -webkit-tap-highlight-color: transparent;
-  /* Treat taps as immediate clicks (no 300ms delay / double-tap-zoom). */
   touch-action: manipulation;
 }
 .circle:hover {
@@ -609,27 +692,54 @@ a:hover {
 }
 .circle:focus-visible .circle-core {
   outline: 2px solid var(--glow, var(--accent));
-  outline-offset: 6px;
+  outline-offset: 10px;
 }
 .circle[disabled] {
   cursor: default;
-  opacity: 0.75;
+  opacity: 0.8;
+}
+
+/* Rotating conic halo — the signature multi-hue ring around the sphere. It
+ * blends the state glow with cyan+pink so the orb always feels iridescent.
+ * Masked to a thin ring; spins slowly; brightens with either live level. */
+.circle::before {
+  content: "";
+  position: absolute;
+  /* -8% inset on every side = a 116% ring concentric with the orb, leaving
+   * `transform` free for the rotate animation. (inset:0 + margin:auto + an
+   * oversized width does NOT centre horizontally — negative free space pins
+   * the box to the left edge.) */
+  inset: -8%;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    color-mix(in srgb, var(--glow, var(--accent)) 90%, transparent),
+    var(--c-cyan),
+    color-mix(in srgb, var(--glow, var(--accent)) 90%, transparent),
+    var(--c-pink),
+    color-mix(in srgb, var(--glow, var(--accent)) 90%, transparent)
+  );
+  -webkit-mask: radial-gradient(closest-side, transparent 70%, #000 72%, #000 100%);
+  mask: radial-gradient(closest-side, transparent 70%, #000 72%, #000 100%);
+  opacity: calc(0.28 + 0.55 * max(var(--ai-audio-level, 0), var(--user-level, 0)));
+  filter: blur(3px) saturate(1.3);
+  animation: halo-spin 9s linear infinite;
+  pointer-events: none;
+  transition: opacity 0.12s linear;
 }
 
 .circle-glow {
   position: absolute;
-  inset: 0;
+  inset: -6%;
   border-radius: 50%;
-  background: radial-gradient(circle at center, var(--glow, var(--accent)) 0%, transparent 65%);
-  filter: blur(28px);
-  opacity: 0.5;
+  background: radial-gradient(circle at center, var(--glow, var(--accent)) 0%, transparent 62%);
+  filter: blur(34px);
+  opacity: 0.55;
   transform: scale(1);
   transition: opacity 0.25s, background 0.25s, transform 1.4s ease-in-out;
   pointer-events: none;
 }
 
-/* Two nested circular rings: the inner tracks the core edge, the outer
- * expands / fades to convey "audio radiating out" during speaking. */
 .circle-ring,
 .circle-ring-outer {
   position: absolute;
@@ -643,13 +753,14 @@ a:hover {
 .circle-ring {
   width: 82%;
   height: 82%;
-  border: 1.5px solid color-mix(in srgb, var(--glow, var(--accent)) 35%, transparent);
-  opacity: 0.35;
+  border: 1.5px solid color-mix(in srgb, var(--glow, var(--accent)) 45%, transparent);
+  opacity: 0.4;
+  box-shadow: 0 0 24px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent);
 }
 .circle-ring-outer {
   width: 94%;
   height: 94%;
-  border: 1px solid color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--glow, var(--accent)) 28%, transparent);
   opacity: 0;
 }
 
@@ -658,30 +769,53 @@ a:hover {
   width: 72%;
   height: 72%;
   border-radius: 50%;
-  background: radial-gradient(
-    circle at 35% 28%,
-    color-mix(in srgb, var(--glow, var(--accent)) 28%, transparent),
-    color-mix(in srgb, var(--glow, var(--accent)) 10%, transparent) 55%,
-    color-mix(in srgb, var(--glow, var(--accent)) 5%, transparent)
-  );
-  border: 2px solid color-mix(in srgb, var(--glow, var(--accent)) 40%, transparent);
+  background:
+    radial-gradient(circle at 32% 26%, rgba(255, 255, 255, 0.28), transparent 42%),
+    radial-gradient(
+      circle at 50% 50%,
+      color-mix(in srgb, var(--glow, var(--accent)) 42%, transparent),
+      color-mix(in srgb, var(--glow, var(--accent)) 16%, transparent) 52%,
+      color-mix(in srgb, var(--bg-3) 70%, transparent) 82%
+    );
+  border: 1.5px solid color-mix(in srgb, var(--glow, var(--accent)) 55%, transparent);
   display: grid;
   place-items: center;
+  overflow: hidden;
   box-shadow:
-    0 0 32px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent),
-    inset 0 0 28px color-mix(in srgb, var(--glow, var(--accent)) 18%, transparent);
+    0 0 46px color-mix(in srgb, var(--glow, var(--accent)) 32%, transparent),
+    inset 0 0 40px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent),
+    inset 0 2px 12px rgba(255, 255, 255, 0.14);
   transition: background 0.4s ease, border-color 0.4s ease, box-shadow 0.4s ease, transform 0.4s ease;
 }
+/* Slow iridescent sheen swirling inside the sphere — pure decoration, kept
+ * subordinate to the audio-reactive scaling. */
+.circle-core::before {
+  content: "";
+  position: absolute;
+  inset: -30%;
+  background: conic-gradient(
+    from 210deg,
+    transparent 0%,
+    color-mix(in srgb, var(--c-cyan) 45%, transparent) 22%,
+    transparent 40%,
+    color-mix(in srgb, var(--c-pink) 40%, transparent) 62%,
+    transparent 80%
+  );
+  opacity: 0.5;
+  animation: sheen-spin 14s linear infinite;
+  pointer-events: none;
+}
 
-/* Indicator slot: a single SVG / spinner / bar group is visible at a time,
- * driven by the state class on `.circle`. */
+/* Indicator slot. */
 .circle-indicator {
   position: relative;
+  z-index: 1;
   width: 44%;
   height: 44%;
   display: grid;
   place-items: center;
-  color: var(--glow, var(--accent));
+  color: #fff;
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--glow, var(--accent)) 60%, transparent));
 }
 .circle-indicator > .ind {
   grid-area: 1 / 1;
@@ -695,15 +829,6 @@ a:hover {
   height: 60%;
 }
 
-/* Spinner: a rotating ring gap, CSS-only.
- *
- * Note: the base `.circle-indicator > .ind` rule forces `transform:
- * scale(.85)` / `scale(1)` on every indicator to drive the show/hide
- * transition. If we only rotate here, the browser has to interpolate
- * between `scale(1)` and `rotate(360deg)` (two different transform
- * functions), which produces a broken, barely-moving animation. So we
- * include the scale explicitly in the keyframes and bump specificity
- * with `!important` so the spinner always wins over the state rule. */
 .ind-spinner {
   width: 48%;
   height: 48%;
@@ -714,10 +839,6 @@ a:hover {
   animation: ind-spin 0.9s linear infinite;
 }
 
-/* Thinking dots: 3 soft pulsing dots while the model is composing a
- * response. Apple-style cadence: each dot scales up and brightens in
- * turn, staggered by ~160 ms. Per-dot animation is on the child, so
- * the parent's scale(.85 → 1) show/hide transform composes cleanly. */
 .ind-thinking {
   display: flex;
   align-items: center;
@@ -738,7 +859,7 @@ a:hover {
 .ind-thinking .dot:nth-child(2) { animation-delay: 0.16s; }
 .ind-thinking .dot:nth-child(3) { animation-delay: 0.32s; }
 
-/* Bars: 5 vertical pills driven by --bar0..--bar4 CSS vars. */
+/* Bars: 5 vertical pills driven by --bar0..--bar4 (live mic spectrum). */
 .ind-bars {
   display: flex;
   align-items: center;
@@ -752,26 +873,23 @@ a:hover {
   background: currentColor;
   opacity: 0.7;
   --h: var(--bar0, 0);
-  height: calc(4px + var(--h) * 36px);
+  height: calc(4px + var(--h) * 40px);
+  box-shadow: 0 0 8px currentColor;
   transition: height 0.08s ease-out, opacity 0.08s ease-out;
 }
-.ind-bars .bar:nth-child(1) { --h: var(--bar0); }
-.ind-bars .bar:nth-child(2) { --h: var(--bar1); }
-.ind-bars .bar:nth-child(3) { --h: var(--bar2); }
-.ind-bars .bar:nth-child(4) { --h: var(--bar3); }
-.ind-bars .bar:nth-child(5) { --h: var(--bar4); }
+.ind-bars .bar:nth-child(1) { --h: var(--bar0, 0); }
+.ind-bars .bar:nth-child(2) { --h: var(--bar1, 0); }
+.ind-bars .bar:nth-child(3) { --h: var(--bar2, 0); }
+.ind-bars .bar:nth-child(4) { --h: var(--bar3, 0); }
+.ind-bars .bar:nth-child(5) { --h: var(--bar4, 0); }
 .ind-bars .bar {
   opacity: calc(0.55 + 0.45 * var(--h));
 }
 
-/* Active indicator per state.
- *
- * Note: `ai-speaking` deliberately has NO indicator here. The orb
- * itself becomes the indicator by pulsing on Reachy's voice (see the
- * `--ai-audio-level` rules further down), which is a lot clearer and
- * less confusing than reusing the mic-bars (which viewers would read
- * as "you are speaking"). */
+/* Active indicator per state. ai-speaking has no glyph — the orb itself is
+ * the indicator, pulsing on --ai-audio-level. */
 .state-signed-out .ind-connect,
+.state-idle .ind-mic,
 .state-authenticated .ind-mic,
 .state-ready .ind-mic,
 .state-connecting .ind-spinner,
@@ -788,12 +906,6 @@ a:hover {
   transform: scale(1);
 }
 
-/* AI speaking indicator: speaker + two sound waves.
- *
- * Each wave pulses outward (opacity + stroke grow) with a quarter-
- * beat offset so it reads as sound radiating out. Kept as a pure
- * CSS animation so the icon is always visually alive even between
- * syllables when --ai-audio-level momentarily dips. */
 .ind-voice .wave {
   transform-origin: 50% 50%;
   animation: voice-wave 1.35s ease-out infinite;
@@ -801,22 +913,12 @@ a:hover {
 .ind-voice .wave-1 { animation-delay: 0s; }
 .ind-voice .wave-2 { animation-delay: 0.35s; }
 
-/* Idle indicators: a chain-link "connect" glyph for the signed-out
- * step (invites the user to authenticate with HF) and a microphone
- * once a session is ready. Both picked up by the generic
- * `.circle-indicator > svg.ind` sizing rule (60% × 60% of the slot)
- * and rely on per-state opacity transitions for show / hide. */
 .ind-connect,
 .ind-mic {
-  color: color-mix(in srgb, var(--glow, var(--accent)) 85%, white);
+  color: #fff;
 }
 
-/* ─── Caption below the circle ────────────────────────────────────────── */
-
-/* The caption under the orb is meant to whisper, not shout: micro-label
- * vibe, uppercase, letter-spaced, muted. Only appears for actionable /
- * transitional states (see STATE_VIEWS). During a live conversation the
- * orb alone carries the state so we collapse this row entirely. */
+/* ─── Caption below the orb ───────────────────────────────────────────── */
 .circle-caption {
   margin: 0;
   font-family: var(--font-mono);
@@ -827,9 +929,8 @@ a:hover {
   color: var(--text-faint);
   min-height: 1.2em;
   text-align: center;
-  opacity: 0.75;
-  transition: opacity 0.25s ease, color 0.25s ease, transform 0.25s ease,
-    min-height 0.25s ease;
+  opacity: 0.8;
+  transition: opacity 0.25s ease, color 0.25s ease, transform 0.25s ease, min-height 0.25s ease;
 }
 .circle-caption.empty {
   opacity: 0;
@@ -847,8 +948,6 @@ a:hover {
   letter-spacing: 0.08em;
 }
 
-/* Warm, human line under the mono caption — sentence case, only while queued.
- * The caption keeps the terse position; this reassures. */
 .circle-subcaption {
   margin: 8px 0 0;
   max-width: 32ch;
@@ -861,8 +960,7 @@ a:hover {
 }
 .circle-subcaption[hidden] { display: none; }
 
-/* Queue actions sit under the caption: "Join now" (primary, only when it's your
- * turn) stacked above the quiet "Leave queue" escape hatch. */
+/* Queue actions. */
 .queue-actions {
   margin-top: 16px;
   display: flex;
@@ -872,33 +970,34 @@ a:hover {
 }
 .queue-actions[hidden] { display: none; }
 
-/* "Join now": the one call to action in the queue flow, so it reads as inviting
- * (filled accent) while everything around it stays quiet. */
 .join-queue-btn {
-  padding: 10px 26px;
+  padding: 11px 28px;
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #0b0b10;
-  background: var(--accent);
+  color: #0b0714;
+  background: var(--grad);
   border: none;
   border-radius: 999px;
   cursor: pointer;
   font-variant-numeric: tabular-nums;
-  transition: transform 0.12s ease, filter 0.2s ease;
+  box-shadow: 0 8px 24px rgba(154, 107, 255, 0.4);
+  transition: transform 0.12s ease, filter 0.2s ease, box-shadow 0.2s ease;
 }
-.join-queue-btn:hover { filter: brightness(1.08); }
+.join-queue-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 12px 30px rgba(154, 107, 255, 0.5);
+}
 .join-queue-btn:active { transform: scale(0.97); }
 .join-queue-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--c-cyan);
   outline-offset: 3px;
 }
 .join-queue-btn[hidden] { display: none; }
 
-/* "Leave queue": a quiet outlined pill, understated so it reads as an escape
- * hatch, not a CTA. */
 .leave-queue-btn {
   padding: 7px 16px;
   font-family: var(--font-mono);
@@ -916,28 +1015,26 @@ a:hover {
 .leave-queue-btn:hover {
   color: var(--text);
   border-color: color-mix(in srgb, var(--text-faint) 60%, transparent);
-  background: color-mix(in srgb, var(--text-faint) 8%, transparent);
+  background: var(--surface);
 }
 .leave-queue-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--c-cyan);
   outline-offset: 2px;
 }
 .leave-queue-btn[hidden] { display: none; }
 
 /* ─── Tool-call toaster ───────────────────────────────────────────────── */
-
-/* A small, non-interactive pill that appears below the circle when the
- * model invokes a tool (move_head, play_move). Sits just under the
- * state caption, collapses to zero height when no toast is active. */
 .tool-toast {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
-  padding: 6px 12px;
+  padding: 7px 14px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
-  background: color-mix(in srgb, var(--bg-elev-2) 78%, transparent);
+  background: var(--surface-2);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   color: var(--text-dim);
   font-size: 12px;
   font-weight: 500;
@@ -947,7 +1044,6 @@ a:hover {
   max-width: 80vw;
   overflow: hidden;
   text-overflow: ellipsis;
-
   opacity: 0;
   transform: translateY(-4px) scale(0.96);
   pointer-events: none;
@@ -961,7 +1057,8 @@ a:hover {
   width: 14px;
   height: 14px;
   flex: none;
-  color: color-mix(in srgb, var(--voice-tool) 80%, white);
+  color: var(--voice-tool);
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--voice-tool) 60%, transparent));
   animation: tool-toast-spin 3.2s linear infinite;
   animation-play-state: paused;
 }
@@ -975,14 +1072,10 @@ a:hover {
 }
 @keyframes tool-toast-spin {
   from { transform: rotate(0deg); }
-  to   { transform: rotate(360deg); }
+  to { transform: rotate(360deg); }
 }
 
 /* ─── Side controls (mic / stop) ──────────────────────────────────────── */
-
-/* Mic button + its radial noise-gate arc. The wrapper centres the button; the
-   arc SVG is an absolute overlay larger than the button, revealed with the
-   live session (it has no layout footprint, so the idle collapse is unaffected). */
 .mic-gate {
   position: relative;
   flex: none;
@@ -994,29 +1087,31 @@ a:hover {
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 80px;
-  height: 80px;
+  width: 82px;
+  height: 82px;
   transform: translate(-50%, -50%);
-  pointer-events: none; /* only the hit-path below catches drags */
+  pointer-events: none;
   opacity: 0;
   transition: opacity 0.25s ease;
 }
 .orb-wrap.live .mic-gate-arc { opacity: 1; }
+/* When the noise gate is at its OFF detent the arc reads dimmer — but only
+ * while live. It must stay fully hidden on the idle screen (no stray arc/bead
+ * floating beside the orb before a session starts). */
+.orb-wrap.live .mic-gate.gate-off .mic-gate-arc { opacity: 0.55; }
 .mga-track {
-  stroke: rgba(255, 255, 255, 0.1); /* hairline; recedes until needed */
+  stroke: rgba(255, 255, 255, 0.12);
   stroke-width: 1.5;
   stroke-linecap: round;
 }
 .mga-fill {
   stroke: var(--accent-2);
-  stroke-width: 2;
+  stroke-width: 2.5;
   stroke-linecap: round;
-  opacity: 0.85;
+  opacity: 0.9;
+  filter: drop-shadow(0 0 3px var(--accent-2));
   transition: stroke-dashoffset 0.06s linear;
 }
-/* Threshold setpoint: a bead riding the ring. White with a thin dark outline so
-   it stays legible over the moving fill; it recolors to cyan with a soft glow
-   the moment the live level crosses it (the gate opening). */
 .mga-handle {
   fill: var(--text);
   stroke: none;
@@ -1024,39 +1119,33 @@ a:hover {
 }
 .mic-gate.gate-open .mga-handle {
   fill: var(--accent-2);
-  filter: drop-shadow(0 0 3px var(--accent-2));
+  filter: drop-shadow(0 0 4px var(--accent-2));
 }
 .mga-hit {
   stroke: transparent;
   stroke-width: 16;
-  pointer-events: none; /* enabled only while live (below) */
+  pointer-events: none;
   cursor: pointer;
   touch-action: none;
 }
-/* Only catch drags during a live call; when idle the arc is hidden and must
-   not steal clicks near the collapsed mic button / orb. */
 .orb-wrap.live .mga-hit { pointer-events: stroke; }
 
 .side-btn {
   flex: none;
-  width: 52px;
-  height: 52px;
+  width: 54px;
+  height: 54px;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
-  /* Brighter background so the buttons actually stand out against the
-   * deep-blue stage gradient; previous var(--bg-elev) was too close to
-   * the page bg to be readable. */
-  background: color-mix(in srgb, var(--bg-elev-2) 80%, #2a2e3c);
+  background: var(--surface-2);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   color: var(--text);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   touch-action: manipulation;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35),
-    inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  /* Hidden by default: take up no space until the session is live. The
-   * `width: 0` collapse keeps the orb centered on the idle screen. */
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   opacity: 0;
   transform: scale(0.55);
   width: 0;
@@ -1067,7 +1156,7 @@ a:hover {
     background 0.15s, color 0.15s, border-color 0.15s;
 }
 .side-btn:hover {
-  background: color-mix(in srgb, var(--bg-elev-2) 60%, #323746);
+  background: var(--surface-3);
   border-color: var(--text-dim);
 }
 .side-btn svg {
@@ -1079,29 +1168,25 @@ a:hover {
 .side-btn.muted {
   color: #fff;
   border-color: var(--error);
-  background: color-mix(in srgb, var(--error) 70%, #1a0e13);
+  background: color-mix(in srgb, var(--error) 62%, #1a0e16);
 }
 .side-btn.muted .mic-on { display: none; }
 .side-btn.muted .mic-off { display: block; }
 
-/* Stop button: subtle warm tint so "end" reads as destructive. */
 #stop-btn:hover {
   color: #fff;
   border-color: color-mix(in srgb, var(--error) 60%, var(--border-strong));
-  background: color-mix(in srgb, var(--error) 25%, var(--bg-elev-2));
+  background: color-mix(in srgb, var(--error) 28%, var(--surface-2));
 }
 
-/* Reveal when the session is live: buttons flank the orb on a flex row. */
 .orb-wrap.live .side-btn {
   opacity: 1;
   transform: scale(1);
-  width: 52px;
+  width: 54px;
   pointer-events: auto;
 }
 
-/* Disable every transition / animation during the first paint so the
- * orb doesn't fade-and-scale in when the page loads. `main.ts` removes
- * the class after one animation frame. */
+/* Suppress transitions/animations until first paint. */
 body.booting,
 body.booting *,
 body.booting *::before,
@@ -1111,71 +1196,58 @@ body.booting *::after {
   animation-delay: 0s !important;
 }
 
-/* ─── Circle animation keyframes ──────────────────────────────────────── */
-
-/* Slow, subtle breathing for "warm idle" states. */
-@keyframes breathe {
-  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.4; }
-  50%      { transform: translate(-50%, -50%) scale(1.06); opacity: 0.15; }
+/* ─── Orb animation keyframes ─────────────────────────────────────────── */
+@keyframes halo-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
-
-/* Outer ring expanding and fading - conveys "I am producing audio". */
+@keyframes sheen-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes breathe {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.45; }
+  50% { transform: translate(-50%, -50%) scale(1.06); opacity: 0.18; }
+}
 @keyframes ring-out {
-  0%   { transform: translate(-50%, -50%) scale(1); opacity: 0.35; }
+  0% { transform: translate(-50%, -50%) scale(1); opacity: 0.35; }
   100% { transform: translate(-50%, -50%) scale(1.18); opacity: 0; }
 }
-
-/* Soft inner scale for the core while talking. */
 @keyframes core-breathe {
   0%, 100% { transform: scale(1); }
-  50%      { transform: scale(1.04); }
+  50% { transform: scale(1.04); }
 }
-
-/* Subtle glow throb used for "thinking" — dimmer than speaking. */
 @keyframes thinking {
-  0%, 100% { transform: scale(1); opacity: 0.7; }
-  50%      { transform: scale(0.96); opacity: 0.45; }
+  0%, 100% { transform: scale(1); opacity: 0.75; }
+  50% { transform: scale(0.96); opacity: 0.5; }
 }
-
-/* Individual dot pulse for the 3-dot processing indicator. */
 @keyframes thinking-dot {
   0%, 60%, 100% { transform: scale(0.7); opacity: 0.3; }
-  30%           { transform: scale(1.15); opacity: 1; }
+  30% { transform: scale(1.15); opacity: 1; }
 }
-
-/* Sound-wave pulse: arc fades in, scales up slightly, fades out.
- * The transform-origin is the speaker's center (roughly x=12), so
- * the waves feel like they're emanating from the cone. */
 @keyframes voice-wave {
-  0%   { opacity: 0; transform: scale(0.7); }
-  30%  { opacity: 1; transform: scale(1); }
-  70%  { opacity: 0.2; transform: scale(1.12); }
+  0% { opacity: 0; transform: scale(0.7); }
+  30% { opacity: 1; transform: scale(1); }
+  70% { opacity: 0.2; transform: scale(1.12); }
   100% { opacity: 0; transform: scale(0.7); }
 }
-
 @keyframes ind-spin {
-  /* Scale kept at 1 so we don't fight with the indicator's base
-   * show/hide transform (see `.ind-spinner` for the rationale). */
   from { transform: scale(1) rotate(0deg); }
-  to   { transform: scale(1) rotate(360deg); }
+  to { transform: scale(1) rotate(360deg); }
 }
 
-/* ─── State-specific colors ──────────────────────────────────────────── */
-
-.circle.state-signed-out   { --glow: #8b7dff; }
+/* ─── State-specific glow colours ─────────────────────────────────────── */
+.circle.state-idle,
+.circle.state-signed-out   { --glow: #9a6bff; }
 .circle.state-authenticated,
 .circle.state-ready        { --glow: #34d399; }
 .circle.state-connecting,
 .circle.state-connected,
 .circle.state-auto-selecting,
 .circle.state-starting     { --glow: #facc15; }
-/* Queued: a calm slate glow, distinct from connecting's active yellow — this is
- * waiting, not working. The spinner turns slowly and the ring breathes. */
 .circle.state-queued       { --glow: #94a3b8; }
 .circle.state-queued .ind-spinner { animation-duration: 2.4s; }
 .circle.state-queued .circle-ring { animation: breathe 2.6s ease-in-out infinite; }
-/* Your turn: a slot is held for you — the orb warms to the accent and breathes a
- * little quicker, an invitation to join. */
 .circle.state-your-turn    { --glow: var(--accent); }
 .circle.state-your-turn .circle-ring { animation: breathe 1.6s ease-in-out infinite; }
 .circle.state-listening,
@@ -1184,18 +1256,60 @@ body.booting *::after {
 .circle.state-ai-speaking  { --glow: var(--speaking); }
 .circle.state-error        { --glow: var(--error); }
 
-/* Idle / ready: gentle breathing of the inner ring. Kept out of the
- * `signed-out` state so the very first paint on page load stays quiet
- * (the orb now shows the Reachy head silhouette, no need to also pulse). */
+/* ─── Wake-word states ────────────────────────────────────────────────── */
+body.wake-sleeping .circle {
+  --glow: #64748b;
+  filter: grayscale(0.5) brightness(0.72);
+  opacity: 0.75;
+  transition: filter 0.5s ease, opacity 0.5s ease;
+}
+body.wake-sleeping .circle .circle-ring {
+  animation: breathe 3.6s ease-in-out infinite;
+}
+body.wake-sleeping .circle::before {
+  opacity: 0.15;
+}
+body.wake-woke .circle {
+  animation: wake-pulse 1.4s ease-out 1;
+}
+@keyframes wake-pulse {
+  0% { filter: brightness(1); }
+  28% { filter: brightness(1.7); }
+  100% { filter: brightness(1); }
+}
+
+.wake-hint {
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  color: #94a3b8;
+  transition: color 0.3s ease, border-color 0.3s ease, background 0.3s ease;
+}
+.wake-hint[hidden] { display: none; }
+.wake-hint.sleeping {
+  color: #94a3b8;
+}
+.wake-hint.awake {
+  color: var(--listening);
+  border-color: color-mix(in srgb, var(--listening) 45%, transparent);
+  background: color-mix(in srgb, var(--listening) 14%, var(--surface));
+}
+
+/* Idle / ready: gentle breathing. */
+.circle.state-idle .circle-ring,
 .circle.state-authenticated .circle-ring,
 .circle.state-ready .circle-ring {
   animation: breathe 2.4s ease-in-out infinite;
 }
 
-/* Connecting flows: subtle glow throb so the orb feels thoughtful
- * while the session is being negotiated. Kept off `processing` on
- * purpose - the 3 thinking dots already pulse, and layering another
- * throb on top competes with them for attention. */
+/* Connecting flows: thoughtful throb. */
 .circle.state-connecting .circle-core,
 .circle.state-connected .circle-core,
 .circle.state-auto-selecting .circle-core,
@@ -1203,61 +1317,73 @@ body.booting *::after {
   animation: thinking 1.4s ease-in-out infinite;
 }
 
-/* User is speaking: the mic RMS drives scale + opacity via --audio-level. */
-.circle.state-user-speaking .circle-ring {
-  animation: none;
-  opacity: calc(0.25 + 0.55 * var(--audio-level));
-  transform: translate(-50%, -50%) scale(calc(1 + 0.08 * var(--audio-level)));
-  transition: transform 0.08s linear, opacity 0.08s linear;
-}
-.circle.state-user-speaking .circle-ring-outer {
-  opacity: calc(0.1 + 0.35 * var(--audio-level));
-  transform: translate(-50%, -50%) scale(calc(1 + 0.12 * var(--audio-level)));
-  transition: transform 0.08s linear, opacity 0.08s linear;
-}
+/* ── User speaking / listening: the orb breathes on YOUR voice ──
+ * Driven by --user-level (mean of the five live mic bands). The core scales,
+ * the rings open, and the glow swells — every syllable you say moves it. */
 .circle.state-listening .circle-ring {
   animation: breathe 2s ease-in-out infinite;
 }
+.circle.state-user-speaking .circle-ring,
+.circle.state-listening .circle-core,
+.circle.state-user-speaking .circle-core {
+  transition: transform 0.08s linear, opacity 0.08s linear;
+}
+.circle.state-user-speaking .circle-ring {
+  animation: none;
+  opacity: calc(0.3 + 0.6 * var(--user-level, 0));
+  transform: translate(-50%, -50%) scale(calc(1 + 0.09 * var(--user-level, 0)));
+}
+.circle.state-user-speaking .circle-ring-outer {
+  animation: none;
+  opacity: calc(0.12 + 0.45 * var(--user-level, 0));
+  transform: translate(-50%, -50%) scale(calc(1 + 0.14 * var(--user-level, 0)));
+  transition: transform 0.08s linear, opacity 0.08s linear;
+}
+.circle.state-listening .circle-core,
+.circle.state-user-speaking .circle-core {
+  transform: scale(calc(1 + 0.07 * var(--user-level, 0)));
+}
+.circle.state-listening .circle-glow,
+.circle.state-user-speaking .circle-glow {
+  opacity: calc(0.4 + 0.45 * var(--user-level, 0));
+  transition: opacity 0.08s linear;
+}
 
-/* Assistant is speaking: the whole orb breathes in sync with Reachy's
- * voice instead of running a fixed timer. `--ai-audio-level` (0-1) is
- * updated at display rate by AiLevelMonitor from the OpenAI output
- * track, so every syllable visibly moves the core + outer ring. This
- * reads instantly as "the orb is the voice" and completely avoids the
- * ambiguity of bars-vs-mic the user flagged. */
+/* ── Assistant speaking: the orb breathes on the REPLY ──
+ * Driven by --ai-audio-level (assistant output level, 0..1). */
 .circle.state-ai-speaking .circle-core {
   animation: none;
-  transform: scale(calc(1 + 0.09 * var(--ai-audio-level, 0)));
+  transform: scale(calc(1 + 0.1 * var(--ai-audio-level, 0)));
   transition: transform 0.08s linear;
 }
 .circle.state-ai-speaking .circle-ring {
   animation: none;
-  opacity: calc(0.3 + 0.5 * var(--ai-audio-level, 0));
-  transform: translate(-50%, -50%) scale(calc(1 + 0.05 * var(--ai-audio-level, 0)));
+  opacity: calc(0.32 + 0.5 * var(--ai-audio-level, 0));
+  transform: translate(-50%, -50%) scale(calc(1 + 0.06 * var(--ai-audio-level, 0)));
   transition: transform 0.08s linear, opacity 0.08s linear;
 }
 .circle.state-ai-speaking .circle-ring-outer {
   animation: none;
-  opacity: calc(0.15 + 0.55 * var(--ai-audio-level, 0));
-  transform: translate(-50%, -50%) scale(calc(1 + 0.18 * var(--ai-audio-level, 0)));
+  opacity: calc(0.16 + 0.55 * var(--ai-audio-level, 0));
+  transform: translate(-50%, -50%) scale(calc(1 + 0.19 * var(--ai-audio-level, 0)));
   transition: transform 0.08s linear, opacity 0.08s linear;
 }
 .circle.state-ai-speaking .circle-glow {
-  opacity: calc(0.35 + 0.45 * var(--ai-audio-level, 0));
+  opacity: calc(0.4 + 0.45 * var(--ai-audio-level, 0));
   transition: opacity 0.08s linear;
 }
 
 /* ─── Robot picker ────────────────────────────────────────────────────── */
-
 .robot-picker {
   width: min(420px, 92vw);
-  background: var(--bg-elev);
+  background: color-mix(in srgb, var(--bg-3) 82%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 14px 16px;
   box-shadow: var(--shadow-soft);
 }
-
 .picker-title {
   margin: 0 0 10px;
   font-size: 11px;
@@ -1266,13 +1392,11 @@ body.booting *::after {
   text-transform: uppercase;
   color: var(--text-faint);
 }
-
 .robot-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
-
 .robot-card {
   display: flex;
   justify-content: space-between;
@@ -1280,18 +1404,18 @@ body.booting *::after {
   padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  background: var(--bg-elev-2);
+  background: var(--surface);
   cursor: pointer;
   transition: border-color 0.15s, background 0.15s;
 }
 .robot-card:hover {
   border-color: var(--border-strong);
+  background: var(--surface-2);
 }
 .robot-card.selected {
-  border-color: var(--border-strong);
-  background: var(--bg-elev);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+  background: var(--surface-2);
 }
-
 .robot-card .name {
   font-weight: 600;
   font-size: 14px;
@@ -1301,7 +1425,6 @@ body.booting *::after {
   font-size: 12px;
   color: var(--text-faint);
 }
-
 .robot-empty {
   padding: 14px;
   text-align: center;
@@ -1310,11 +1433,10 @@ body.booting *::after {
 }
 
 /* ─── Footer ──────────────────────────────────────────────────────────── */
-
 .footer {
-  padding: 12px 28px 18px;
+  padding: 12px 30px 20px;
   font-size: 11px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.04em;
   color: var(--text-faint);
   display: flex;
   justify-content: center;
@@ -1332,35 +1454,53 @@ body.booting *::after {
 .footer a:hover {
   color: var(--text-dim);
 }
-/* While the webcam preview sits bottom-left, push the credit to the
- * bottom-right so the two don't collide. */
 body.cam-on .footer {
   justify-content: flex-end;
 }
 
 /* ─── Modal ───────────────────────────────────────────────────────────── */
-
 .modal {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
   padding: 0;
-  background: var(--bg-elev);
+  background: color-mix(in srgb, var(--bg-3) 78%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   color: var(--text);
-  width: min(440px, 92vw);
+  width: min(480px, 92vw);
+  max-height: 88vh;
   box-shadow: var(--shadow-soft);
+  overflow: hidden;
+}
+/* A hairline gradient sheen along the modal's top edge. */
+.modal::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--grad-hot);
+  opacity: 0.85;
+}
+.modal .modal-content { position: relative; }
+#settings-modal {
+  width: min(620px, 94vw);
 }
 .modal::backdrop {
-  background: rgba(8, 9, 13, 0.65);
-  backdrop-filter: blur(4px);
+  background: rgba(6, 4, 14, 0.6);
+  backdrop-filter: blur(6px);
 }
 
 .modal-content {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   padding: 22px 24px 20px;
+  max-height: 88vh;
+  overflow-y: auto;
 }
-
+.modal-content::-webkit-scrollbar { width: 3px; }
+.modal-content::-webkit-scrollbar-track { background: transparent; }
+.modal-content::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 .modal-header {
   display: flex;
   align-items: center;
@@ -1369,9 +1509,10 @@ body.cam-on .footer {
 }
 .modal-header h2 {
   margin: 0;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
 }
 
 .field[hidden] { display: none; }
@@ -1396,12 +1537,12 @@ body.cam-on .footer {
   font-family: inherit;
   font-size: 14px;
   color: var(--text);
-  background: var(--bg);
+  background: var(--solid);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 10px 12px;
+  padding: 11px 13px;
   outline: none;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
   resize: vertical;
 }
 .field textarea {
@@ -1410,7 +1551,8 @@ body.cam-on .footer {
 .field input:focus,
 .field select:focus,
 .field textarea:focus {
-  border-color: var(--text-dim);
+  border-color: color-mix(in srgb, var(--c-cyan) 60%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-cyan) 18%, transparent);
 }
 .field small {
   color: var(--text-faint);
@@ -1419,14 +1561,13 @@ body.cam-on .footer {
 }
 .field small.error { color: var(--error); }
 .field small code {
-  background: var(--bg);
+  background: var(--solid);
   padding: 1px 5px;
   border-radius: 4px;
   border: 1px solid var(--border);
 }
 
-/* Noise gate: a header with a live value, a level meter, and a range slider
-   that shares the meter's horizontal (dB) axis. */
+/* Noise gate widget. */
 .field-head {
   display: flex;
   align-items: baseline;
@@ -1439,9 +1580,6 @@ body.cam-on .footer {
   text-transform: none;
   color: var(--text-dim);
 }
-/* The slider and the level meter are one widget: the range input is overlaid
-   on the meter track (its native track is transparent), so the live-level fill
-   shows through behind the thumb and the thumb itself is the threshold. */
 .gate {
   display: flex;
   flex-direction: column;
@@ -1454,14 +1592,13 @@ body.cam-on .footer {
   align-items: center;
 }
 .gate-track::before {
-  /* the visible meter track */
   content: "";
   position: absolute;
   left: 0;
   right: 0;
   height: 8px;
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--solid);
   border: 1px solid var(--border);
 }
 .gate-meter-fill {
@@ -1472,7 +1609,8 @@ body.cam-on .footer {
   height: 6px;
   width: 0;
   border-radius: 999px;
-  background: var(--accent-2);
+  background: linear-gradient(90deg, var(--c-indigo), var(--c-cyan));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--c-cyan) 50%, transparent);
   transition: width 0.06s linear;
   pointer-events: none;
 }
@@ -1484,7 +1622,6 @@ body.cam-on .footer {
   letter-spacing: 0;
   text-transform: none;
 }
-/* The range input sits transparently on top of the meter track. */
 .gate-track input[type="range"] {
   position: relative;
   z-index: 1;
@@ -1513,7 +1650,7 @@ body.cam-on .footer {
   height: 18px;
   border-radius: 3px;
   background: var(--text);
-  border: 2px solid var(--bg-elev);
+  border: 2px solid var(--solid-2);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 .gate-track input[type="range"]::-moz-range-thumb {
@@ -1521,7 +1658,7 @@ body.cam-on .footer {
   height: 18px;
   border-radius: 3px;
   background: var(--text);
-  border: 2px solid var(--bg-elev);
+  border: 2px solid var(--solid-2);
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 .gate-track input[type="range"]:focus { border: none; }
@@ -1533,31 +1670,39 @@ body.cam-on .footer {
   padding-top: 6px;
 }
 
+/* ─── Buttons ─────────────────────────────────────────────────────────── */
 .btn {
-  padding: 10px 16px;
+  padding: 11px 17px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
-  background: var(--bg-elev-2);
+  background: var(--surface-2);
   color: var(--text);
   font-weight: 600;
   font-size: 13px;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, transform 0.05s;
+  transition: background 0.15s, border-color 0.15s, transform 0.06s, box-shadow 0.15s;
 }
 .btn:hover {
-  border-color: var(--text);
+  border-color: var(--text-dim);
+  background: var(--surface-3);
 }
 .btn:active {
   transform: translateY(1px);
 }
+.btn:focus-visible {
+  outline: 2px solid var(--c-cyan);
+  outline-offset: 2px;
+}
 .btn.primary {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
+  background: var(--grad);
+  border-color: transparent;
+  color: #0b0714;
+  box-shadow: 0 8px 22px rgba(154, 107, 255, 0.35);
 }
 .btn.primary:hover {
-  background: #fff;
-  border-color: #fff;
+  filter: brightness(1.08);
+  border-color: transparent;
+  box-shadow: 0 12px 28px rgba(154, 107, 255, 0.45);
 }
 .btn.ghost {
   background: transparent;
@@ -1566,23 +1711,25 @@ body.cam-on .footer {
 }
 .btn.wide {
   width: 100%;
-  padding: 12px 16px;
+  padding: 13px 16px;
 }
 .btn[disabled] {
   opacity: 0.45;
   cursor: not-allowed;
+  filter: none;
+  box-shadow: none;
 }
 .btn[disabled]:hover {
   border-color: var(--border-strong);
+  filter: none;
 }
 
 /* ─── Settings tabs ───────────────────────────────────────────────────── */
-
 .tabs {
   display: flex;
   gap: 4px;
   padding: 4px;
-  background: var(--bg);
+  background: var(--solid);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
@@ -1604,11 +1751,10 @@ body.cam-on .footer {
   color: var(--text);
 }
 .tab.active {
-  background: var(--bg-elev-2);
+  background: var(--surface-2);
   color: var(--text);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-
 .tab-panels {
   display: flex;
   flex-direction: column;
@@ -1616,34 +1762,89 @@ body.cam-on .footer {
 .tab-panel {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .tab-panel[hidden] {
   display: none;
 }
 
-/* Horizontal layout for Voice + Model. */
 .field-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+@media (max-width: 400px) {
+  .field-row { grid-template-columns: 1fr; }
+}
 
-/* ─── Chat button + badge ────────────────────────────────────────────── */
+.settings-section {
+  margin: 2px 0 -4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.settings-section:first-of-type { border-top: none; padding-top: 0; }
 
+.row-actions { display: flex; gap: 8px; }
+.btn.sm { padding: 8px 13px; font-size: 12.5px; }
+
+.field input[type="file"] {
+  padding: 8px 10px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.field input[type="file"]::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.profile-picker { display: flex; gap: 8px; align-items: center; }
+.profile-picker[hidden] { display: none; }
+.profile-picker select { flex: 1 1 auto; min-width: 0; }
+.profile-add {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 0 10px;
+}
+.profile-add[open] { padding-bottom: 10px; }
+.profile-add > summary {
+  cursor: pointer;
+  padding: 9px 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  list-style: none;
+}
+.profile-add > summary::-webkit-details-marker { display: none; }
+.profile-add > summary::marker { content: ""; }
+.profile-add > summary:hover { color: var(--text); }
+.profile-add input { margin-top: 8px; width: 100%; }
+
+/* ─── Chat button + badge ─────────────────────────────────────────────── */
 #chat-btn {
   position: relative;
 }
-
 .chat-badge {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
+  top: 5px;
+  right: 5px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--text);
-  border: 1.5px solid var(--bg-elev);
+  background: var(--c-pink);
+  box-shadow: 0 0 8px var(--c-pink);
+  border: 1.5px solid var(--bg-2);
   opacity: 0;
   transform: scale(0);
   transition: opacity 0.2s ease, transform 0.2s ease;
@@ -1654,14 +1855,11 @@ body.cam-on .footer {
   transform: scale(1);
 }
 
-/* ─── Ephemeral bubble stack ─────────────────────────────────────────── */
-
+/* ─── Ephemeral bubble stack ──────────────────────────────────────────── */
 .bubble-stack {
   position: fixed;
-  /* Clear the topbar control row so the first bubble doesn't sit at the same
-   * height as the buttons. */
-  top: 96px;
-  right: 28px;
+  top: 100px;
+  right: 30px;
   width: min(300px, calc(100vw - 56px));
   display: flex;
   flex-direction: column;
@@ -1669,17 +1867,18 @@ body.cam-on .footer {
   pointer-events: none;
   z-index: 100;
 }
-
 .bubble {
   --bubble-dx: 10px;
   pointer-events: auto;
-  padding: 10px 14px;
+  padding: 11px 15px;
   border-radius: var(--radius-md);
   font-size: 13px;
   line-height: 1.5;
   border: 1px solid var(--border);
-  background: var(--bg-elev);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+  background: color-mix(in srgb, var(--bg-3) 72%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.4);
   max-width: 100%;
   word-break: break-word;
   opacity: 0;
@@ -1696,16 +1895,15 @@ body.cam-on .footer {
   pointer-events: none;
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
-
-/* Surfaces stay neutral; the side they sit on plus the mono role label
- * carry the distinction. No tinted fills — color is the orb's job. */
 .bubble.user {
   --bubble-dx: -10px;
   align-self: flex-start;
+  border-left: 2px solid color-mix(in srgb, var(--voice-user) 60%, transparent);
 }
 .bubble.assistant {
   --bubble-dx: 10px;
   align-self: flex-end;
+  border-right: 2px solid color-mix(in srgb, var(--voice-assistant) 60%, transparent);
 }
 .bubble.tool {
   --bubble-dx: -10px;
@@ -1716,6 +1914,7 @@ body.cam-on .footer {
   color: var(--text-dim);
   font-family: var(--font-mono);
   font-size: 12px;
+  border-left: 2px solid color-mix(in srgb, var(--voice-tool) 60%, transparent);
 }
 .bubble.tool .bubble-tool-icon {
   width: 13px;
@@ -1723,21 +1922,24 @@ body.cam-on .footer {
   flex: none;
   color: var(--voice-tool);
 }
-
+.bubble-tool-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .bubble-role {
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   margin-bottom: 4px;
-  opacity: 0.7;
+  opacity: 0.85;
 }
 .bubble.user .bubble-role { color: var(--voice-user); }
 .bubble.assistant .bubble-role { color: var(--voice-assistant); }
 
-/* ─── Conversation history panel ─────────────────────────────────────── */
-
+/* ─── Conversation history panel ──────────────────────────────────────── */
 .chat-panel {
   position: fixed;
   inset: 0;
@@ -1747,7 +1949,7 @@ body.cam-on .footer {
 .chat-panel-backdrop {
   position: absolute;
   inset: 0;
-  background: rgba(8, 9, 13, 0.45);
+  background: rgba(6, 4, 14, 0.5);
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
   opacity: 0;
@@ -1762,15 +1964,17 @@ body.cam-on .footer {
   top: 0;
   right: 0;
   bottom: 0;
-  width: min(360px, 90vw);
-  background: var(--bg-elev);
+  width: min(372px, 90vw);
+  background: color-mix(in srgb, var(--bg-2) 82%, transparent);
+  backdrop-filter: var(--blur);
+  -webkit-backdrop-filter: var(--blur);
   border-left: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
   transition: transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
   pointer-events: auto;
-  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.35);
+  box-shadow: -12px 0 44px rgba(0, 0, 0, 0.5);
 }
 .chat-panel.open .chat-panel-inner {
   transform: translateX(0);
@@ -1785,8 +1989,9 @@ body.cam-on .footer {
 }
 .chat-panel-header h3 {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
   letter-spacing: 0.01em;
 }
 .chat-history {
@@ -1795,7 +2000,7 @@ body.cam-on .footer {
   padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   scroll-behavior: smooth;
 }
 .chat-history::-webkit-scrollbar { width: 3px; }
@@ -1811,7 +2016,7 @@ body.cam-on .footer {
   gap: 6px;
   color: var(--text-faint);
   padding: 48px 0;
-  opacity: 0.65;
+  opacity: 0.7;
 }
 .chat-empty svg {
   margin-bottom: 6px;
@@ -1830,8 +2035,7 @@ body.cam-on .footer {
   opacity: 0.7;
 }
 
-/* ─── History messages ───────────────────────────────────────────────── */
-
+/* ─── History messages ────────────────────────────────────────────────── */
 .hist-msg {
   display: flex;
   flex-direction: column;
@@ -1845,40 +2049,76 @@ body.cam-on .footer {
 .hist-role {
   font-family: var(--font-mono);
   font-size: 10px;
-  font-weight: 500;
+  font-weight: 600;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-faint);
   padding: 0 2px;
 }
-.hist-msg.user .hist-role { color: color-mix(in srgb, var(--voice-user) 75%, var(--text-faint)); }
-.hist-msg.assistant .hist-role { color: color-mix(in srgb, var(--voice-assistant) 75%, var(--text-faint)); }
-.hist-msg.tool .hist-role { color: color-mix(in srgb, var(--voice-tool) 75%, var(--text-faint)); }
+.hist-msg.user .hist-role { color: color-mix(in srgb, var(--voice-user) 80%, var(--text-faint)); }
+.hist-msg.assistant .hist-role { color: color-mix(in srgb, var(--voice-assistant) 80%, var(--text-faint)); }
+.hist-msg.tool .hist-role { color: color-mix(in srgb, var(--voice-tool) 80%, var(--text-faint)); }
 
 .hist-body {
-  padding: 9px 12px;
+  padding: 10px 13px;
   border-radius: var(--radius-md);
   font-size: 13px;
   line-height: 1.5;
   border: 1px solid var(--border);
-  background: var(--bg-elev-2);
+  background: var(--surface);
   word-break: break-word;
 }
-/* Bodies share one neutral surface; alignment + the mono role label do the
- * distinguishing, so the panel reads as one quiet column. */
+.hist-msg.user .hist-body {
+  border-top-left-radius: 4px;
+}
+.hist-msg.assistant .hist-body {
+  border-top-right-radius: 4px;
+  background: var(--surface-2);
+}
 .hist-msg.user .hist-body.partial { opacity: 0.65; }
 
-/* ─── Tool call history item ─────────────────────────────────────────── */
+/* ─── Rendered markdown inside message bodies ─────────────────────────── */
+.hist-body ul,
+.hist-body ol,
+.bubble-body ul,
+.bubble-body ol {
+  margin: 4px 0;
+  padding-left: 1.35em;
+}
+.hist-body li,
+.bubble-body li { margin: 2px 0; }
+.hist-body .md-h,
+.bubble-body .md-h {
+  font-weight: 700;
+  margin: 4px 0 2px;
+}
+.hist-body code,
+.bubble-body code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.92em;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-faint) 18%, transparent);
+}
+.hist-body a,
+.bubble-body a {
+  color: var(--c-cyan);
+  text-decoration: underline;
+  border-bottom: none;
+}
+.hist-body > div,
+.bubble-body > div { margin: 0; }
 
+/* ─── Tool call history item ──────────────────────────────────────────── */
 .hist-tool-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   border-radius: var(--radius-md) var(--radius-md) 0 0;
-  background: color-mix(in srgb, var(--processing) 10%, var(--bg-elev-2));
-  border: 1px solid color-mix(in srgb, var(--processing) 22%, var(--border));
-  border-bottom: 1px solid color-mix(in srgb, var(--processing) 15%, var(--border));
+  background: color-mix(in srgb, var(--processing) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--processing) 26%, var(--border));
+  border-bottom: 1px solid color-mix(in srgb, var(--processing) 16%, var(--border));
   cursor: pointer;
   color: var(--text);
   font-family: inherit;
@@ -1890,10 +2130,10 @@ body.cam-on .footer {
 }
 .hist-tool-header:only-child {
   border-radius: var(--radius-md);
-  border-bottom: 1px solid color-mix(in srgb, var(--processing) 22%, var(--border));
+  border-bottom: 1px solid color-mix(in srgb, var(--processing) 26%, var(--border));
 }
 .hist-tool-header:hover {
-  background: color-mix(in srgb, var(--processing) 16%, var(--bg-elev-2));
+  background: color-mix(in srgb, var(--processing) 18%, var(--surface));
 }
 .hist-tool-icon {
   width: 13px;
@@ -1921,8 +2161,8 @@ body.cam-on .footer {
 .hist-tool-body {
   padding: 10px 12px 12px;
   border-radius: 0 0 var(--radius-md) var(--radius-md);
-  background: var(--bg);
-  border: 1px solid color-mix(in srgb, var(--processing) 22%, var(--border));
+  background: var(--solid);
+  border: 1px solid color-mix(in srgb, var(--processing) 26%, var(--border));
   border-top: none;
   display: none;
 }
@@ -1947,42 +2187,73 @@ body.cam-on .footer {
 }
 .hist-tool-output { color: var(--text); }
 
-/* ─── Phone layout ────────────────────────────────────────────────────────
- * On phones the floating bubble stream overlaps the orb and there isn't room
- * for it, so we drop it entirely and rely on the conversation panel (opened
- * from the top-right chat button) as the single place to read the transcript.
- * The badge still pulses there when new messages arrive while it's closed.
- * We also stack the mic / stop controls above and below the orb (instead of
- * left/right) so the wide live row never overflows, and let the panel take
- * the full width. */
+/* "Interrupted" tag on a barged-in reply. */
+.hist-note {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  padding: 0 2px;
+}
+.hist-msg.assistant .hist-note {
+  align-self: flex-end;
+}
+.hist-msg.interrupted .hist-body {
+  opacity: 0.7;
+}
+
+.hist-image {
+  display: block;
+  width: 100%;
+  max-width: 240px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  margin-top: 2px;
+}
+
+/* ─── Docked conversation sidebar (desktop) ───────────────────────────── */
+@media (min-width: 601px) {
+  #app {
+    padding-right: var(--dock-width);
+  }
+  .chat-panel-inner {
+    width: var(--dock-width);
+    transform: translateX(0);
+    box-shadow: none;
+  }
+  .chat-panel-backdrop {
+    display: none;
+  }
+  #chat-btn {
+    display: none;
+  }
+  .bubble-stack {
+    right: calc(30px + var(--dock-width));
+  }
+}
+
+/* ─── Phone layout ────────────────────────────────────────────────────── */
 @media (max-width: 600px) {
   .bubble-stack {
     display: none;
   }
-
   .topbar {
     padding: 14px 16px;
   }
-
   .stage {
     padding: 16px 12px 24px;
   }
-
-  /* Stack vertically: mic above the orb, stop below it (DOM order is
-   * mic → circle → stop). */
   .orb-wrap {
     flex-direction: column;
     gap: 14px;
   }
-
   .circle {
-    width: clamp(170px, 56vw, 240px);
+    width: clamp(170px, 56vw, 248px);
   }
-
-  /* In the column layout the side controls must collapse by HEIGHT, not
-   * width, so they take no vertical space until the session is live. */
   .side-btn {
-    width: 44px;
+    width: 46px;
     height: 0;
     transition: opacity 0.25s ease, transform 0.25s ease, height 0.25s ease,
       background 0.15s, color 0.15s, border-color 0.15s;
@@ -1992,14 +2263,10 @@ body.cam-on .footer {
     height: 19px;
   }
   .orb-wrap.live .side-btn {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
   }
-  .mic-gate-arc { width: 70px; height: 70px; }
-
-  /* Full-screen conversation on phones — feels more deliberate than a
-   * narrow slide-over. It already spans top-to-bottom (inset 0); make it
-   * span edge-to-edge too and drop the now-pointless border/shadow. */
+  .mic-gate-arc { width: 72px; height: 72px; }
   .chat-panel-inner {
     width: 100vw;
     border-left: none;
@@ -2007,13 +2274,8 @@ body.cam-on .footer {
   }
 }
 
-/* ─── About panel ─────────────────────────────────────────────────────────
- * Opened from the (i) by the wordmark. Reuses the <dialog> .modal shell.
- * Strictly monochrome per DESIGN.md — the only "color" is the orb, never
- * here. Machine identifiers (model IDs, role tags, usernames) ride Geist
- * Mono; everything human stays Inter. */
+/* ─── About panel ─────────────────────────────────────────────────────── */
 .about-modal {
-  /* Roomier on tablet/desktop; the 92vw cap keeps phones full-width. */
   width: min(680px, 92vw);
   max-height: 88vh;
 }
@@ -2021,14 +2283,12 @@ body.cam-on .footer {
   max-height: 88vh;
   overflow-y: auto;
   gap: 20px;
-  padding: 26px 30px 24px;
+  padding: 28px 32px 26px;
 }
 .about-modal .modal-content::-webkit-scrollbar { width: 3px; }
 .about-modal .modal-content::-webkit-scrollbar-track { background: transparent; }
 .about-modal .modal-content::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
 
-/* Links here are quiet: no permanent underline (the global dotted rule is
- * too loud for a dense credit block), brighten + underline on hover only. */
 .about-modal a {
   color: var(--text);
   border-bottom: none;
@@ -2036,7 +2296,7 @@ body.cam-on .footer {
   transition: color 0.15s ease;
 }
 .about-modal a:hover {
-  color: #fff;
+  color: var(--c-cyan);
 }
 .about-intro a:hover {
   text-decoration: underline;
@@ -2049,14 +2309,11 @@ body.cam-on .footer {
   opacity: 0.5;
 }
 
-/* Title row: the demo name and the (i) read as one unit. */
 .ident-head {
   display: flex;
   align-items: center;
   gap: 9px;
 }
-/* (i) trigger sits right after the title. A faint outline keeps it
- * catchable without turning into a card; it fills in on hover. */
 .about-btn {
   flex: none;
   width: 34px;
@@ -2073,7 +2330,7 @@ body.cam-on .footer {
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
 .about-btn:hover {
-  background: var(--bg-elev);
+  background: var(--surface);
   border-color: var(--text-dim);
   color: var(--text);
 }
@@ -2081,14 +2338,10 @@ body.cam-on .footer {
   width: 20px;
   height: 20px;
 }
-
-/* The mobile twin of (i) lives in the right-hand control cluster and is
- * hidden on desktop (the in-title one shows there instead). */
 .about-btn-mobile {
   display: none;
 }
 
-/* ── Popup intro: a plain paragraph on the project + a repo link ── */
 .about-intro p {
   margin: 0;
   font-size: 14px;
@@ -2104,16 +2357,13 @@ body.cam-on .footer {
   font-weight: 500;
 }
 
-/* ── Corner identity (replaces the wordmark) ──
- * A compact stack in the topbar: title, one-line blurb, two meta rows.
- * Monochrome; only the role/name identifiers ride the machine typeface. */
+/* Corner identity block. */
 .ident {
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
 }
-/* Reset the global underlined-anchor styling inside the identity block. */
 .ident a {
   border-bottom: none;
   color: inherit;
@@ -2125,11 +2375,16 @@ body.cam-on .footer {
   text-underline-offset: 2px;
 }
 .ident-title {
-  font-size: 22px;
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-size: 23px;
+  font-weight: 700;
   letter-spacing: 0.005em;
   line-height: 1.1;
   color: var(--text);
+  background: var(--grad-text);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 .ident-blurb {
   margin: 0;
@@ -2161,8 +2416,6 @@ body.cam-on .footer {
   text-transform: uppercase;
   color: var(--text-faint);
 }
-
-/* Shared credit bits — now used in the corner identity block. */
 .sep {
   color: var(--text-faint);
   opacity: 0.6;
@@ -2172,8 +2425,6 @@ body.cam-on .footer {
   align-items: center;
   gap: 5px;
 }
-/* Brand marks keep their own color — a deliberate exception to the
- * monochrome rule, for the HF and Cerebras logos only. */
 .hf-mark {
   width: 14px;
   height: 14px;
@@ -2190,13 +2441,12 @@ body.cam-on .footer {
   height: 14px;
   flex: none;
 }
-/* Usernames are identifiers, so they ride the machine typeface. */
 .handle {
   font-family: var(--font-mono);
   font-size: 13.5px;
 }
 
-/* ── Pipeline (the signal flow) ── */
+/* Pipeline (the signal flow). */
 .about-pipeline {
   border-top: 1px solid var(--border);
   padding-top: 16px;
@@ -2216,7 +2466,6 @@ body.cam-on .footer {
   padding: 0;
   position: relative;
 }
-/* One continuous rail threading every node, dot centers at x=8.5px. */
 .pipeline::before {
   content: "";
   position: absolute;
@@ -2224,13 +2473,13 @@ body.cam-on .footer {
   top: 7px;
   bottom: 7px;
   width: 1px;
-  background: var(--border-strong);
+  background: linear-gradient(var(--c-violet), var(--c-cyan), var(--c-pink));
+  opacity: 0.5;
 }
 .pipeline > li {
   position: relative;
   padding-left: 30px;
 }
-/* Stages: solid node. Endpoints (you / orb): hollow node. */
 .pipe-stage::before {
   content: "";
   position: absolute;
@@ -2239,7 +2488,8 @@ body.cam-on .footer {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--text-dim);
+  background: var(--c-cyan);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--c-cyan) 60%, transparent);
 }
 .pipe-endpoint::before {
   content: "";
@@ -2250,7 +2500,7 @@ body.cam-on .footer {
   height: 7px;
   border-radius: 50%;
   border: 1px solid var(--text-faint);
-  background: var(--bg-elev);
+  background: var(--bg-2);
 }
 .pipe-endpoint {
   font-family: var(--font-mono);
@@ -2270,7 +2520,7 @@ body.cam-on .footer {
 .pipe-tag {
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.08em;
   color: var(--text);
   margin-right: 9px;
@@ -2279,8 +2529,6 @@ body.cam-on .footer {
   font-size: 14px;
   color: var(--text-dim);
 }
-/* Middot between the job and its model link, matching the separators
- * used elsewhere. */
 .pipe-job::after {
   content: "·";
   margin: 0 7px;
@@ -2289,7 +2537,6 @@ body.cam-on .footer {
 .pipe-note {
   color: var(--text-faint);
 }
-/* The Cerebras link stays as quiet as the note; brightens + underlines on hover. */
 .pipe-note a {
   color: inherit;
 }
@@ -2307,9 +2554,10 @@ body.cam-on .footer {
   font-size: 12px;
   color: var(--text-dim);
   word-break: break-all;
+  border-bottom: none;
 }
 .pipe-model:hover {
-  color: #fff;
+  color: var(--c-cyan);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -2318,37 +2566,7 @@ body.cam-on .footer {
   height: 11px;
 }
 
-/* "Interrupted" tag on an assistant reply the user barged in on. */
-.hist-note {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-  padding: 0 2px;
-}
-.hist-msg.assistant .hist-note {
-  align-self: flex-end;
-}
-.hist-msg.interrupted .hist-body {
-  opacity: 0.7;
-}
-
-/* Captured webcam frame shown in the transcript (camera tool result). */
-.hist-image {
-  display: block;
-  width: 100%;
-  max-width: 240px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  margin-top: 2px;
-}
-
-/* ─── Tools panel ──────────────────────────────────────────────────────────
- * Reuses the modal/field shell. Switches are monochrome (checked = near-white,
- * the same high-contrast treatment as the primary button): color belongs to
- * the voice, not the chrome. */
+/* ─── Tools panel ─────────────────────────────────────────────────────── */
 .tools-intro {
   margin: 0;
   font-size: 13px;
@@ -2399,13 +2617,13 @@ body.cam-on .footer {
   margin: 0 0 4px;
 }
 
-/* Toggle switch */
+/* Toggle switch — checked fills with the signature gradient. */
 .switch {
   position: relative;
   display: inline-flex;
   flex: none;
-  width: 40px;
-  height: 24px;
+  width: 44px;
+  height: 26px;
   cursor: pointer;
 }
 .switch input {
@@ -2421,7 +2639,7 @@ body.cam-on .footer {
   position: absolute;
   inset: 0;
   border-radius: 999px;
-  background: var(--bg);
+  background: var(--solid);
   border: 1px solid var(--border-strong);
   transition: background 0.15s, border-color 0.15s;
 }
@@ -2431,22 +2649,23 @@ body.cam-on .footer {
   top: 50%;
   left: 3px;
   transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: var(--text-dim);
   transition: transform 0.18s ease, background 0.15s;
 }
 .switch input:checked + .switch-track {
-  background: var(--text);
-  border-color: var(--text);
+  background: var(--grad);
+  border-color: transparent;
+  box-shadow: 0 0 14px rgba(154, 107, 255, 0.4);
 }
 .switch input:checked + .switch-track::after {
-  transform: translate(16px, -50%);
-  background: var(--bg);
+  transform: translate(18px, -50%);
+  background: #fff;
 }
 .switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--text-dim);
+  outline: 2px solid var(--c-cyan);
   outline-offset: 2px;
 }
 .switch input:disabled {
@@ -2456,9 +2675,7 @@ body.cam-on .footer {
   opacity: 0.5;
 }
 
-/* ─── Webcam preview (camera tool) ──────────────────────────────────────────
- * Floating self-view, bottom-left. Mirrored for the user; the frame sent to
- * the model is drawn un-mirrored (see captureSnapshot). */
+/* ─── Webcam preview (camera tool) ────────────────────────────────────── */
 .cam-pip {
   position: fixed;
   left: 20px;
@@ -2468,7 +2685,7 @@ body.cam-on .footer {
   border-radius: var(--radius-md);
   overflow: hidden;
   border: 1px solid var(--border-strong);
-  background: var(--bg-elev);
+  background: var(--bg-2);
   box-shadow: var(--shadow-soft);
   z-index: 90;
   opacity: 0;
@@ -2485,7 +2702,7 @@ body.cam-on .footer {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  transform: scaleX(-1); /* mirror the self-view only */
+  transform: scaleX(-1);
   background: var(--bg);
 }
 .cam-label {
@@ -2516,8 +2733,6 @@ body.cam-on .footer {
   100% { opacity: 0; }
 }
 @media (max-width: 600px) {
-  /* Bottom-centred on phones. Auto margins centre it without touching the
-   * transform, so the slide/scale-in animation still works. */
   .cam-pip {
     left: 0;
     right: 0;
@@ -2525,13 +2740,20 @@ body.cam-on .footer {
     bottom: 16px;
     width: min(188px, 52vw);
   }
-  /* The credit would sit under the centred preview, so drop it while the
-   * camera is on. */
   body.cam-on .footer {
     display: none;
   }
 }
+
+/* ─── Reduced motion ──────────────────────────────────────────────────── */
 @media (prefers-reduced-motion: reduce) {
+  body::after {
+    animation: none;
+  }
+  .circle::before,
+  .circle-core::before {
+    animation: none;
+  }
   .cam-pip {
     transition: opacity 0.22s ease;
     transform: none;
@@ -2541,16 +2763,11 @@ body.cam-on .footer {
   }
 }
 
-/* ─── Desktop type scale ────────────────────────────────────────────────────
- * A uniform step up (~+1px, title +2) for all UI text on larger screens.
- * Scoped to min-width: 601px so it can't reach phones — the ≤600px layout
- * keeps every size exactly as it was. */
+/* ─── Desktop type scale ──────────────────────────────────────────────── */
 @media (min-width: 601px) {
   .cam-label { font-size: 10.5px; }
-
   .bubble-role,
   .hist-role { font-size: 11px; }
-
   .circle-caption,
   .footer,
   .chat-empty-title,
@@ -2558,7 +2775,6 @@ body.cam-on .footer {
   .ident-label,
   .pipeline-title,
   .pipe-endpoint { font-size: 12px; }
-
   .field > span,
   .field small,
   .bubble.tool,
@@ -2567,18 +2783,14 @@ body.cam-on .footer {
   .pipe-tag,
   .pipe-model,
   .tool-hint { font-size: 13px; }
-
   .tool-desc { font-size: 13.5px; }
-
   .btn,
   .bubble,
   .field,
   .hist-body,
   .hist-tool-header,
   .tools-intro { font-size: 14px; }
-
   .handle { font-size: 14.5px; }
-
   .about-intro p,
   .about-repo,
   .brand,
@@ -2587,10 +2799,7 @@ body.cam-on .footer {
   .ident-meta,
   .pipe-job,
   .tool-name { font-size: 15px; }
-
   .ident-blurb { font-size: 15.5px; }
-
-  .modal-header h2 { font-size: 17px; }
-
-  .ident-title { font-size: 24px; }
+  .modal-header h2 { font-size: 18px; }
+  .ident-title { font-size: 25px; }
 }

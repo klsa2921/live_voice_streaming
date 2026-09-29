@@ -37,6 +37,7 @@ from speech_to_speech.api.openai_realtime.handlers import (
 )
 from speech_to_speech.api.openai_realtime.runtime_config import RuntimeConfig
 from speech_to_speech.LLM.chat import Chat, make_user_message
+from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.events import (
     AssistantTextEvent,
     PartialTranscriptionEvent,
@@ -49,6 +50,7 @@ from speech_to_speech.pipeline.events import (
 from speech_to_speech.pipeline.messages import GenerateResponseRequest
 from speech_to_speech.pipeline.queue_types import TextPromptItem
 from speech_to_speech.utils.utils import _generate_id
+from speech_to_speech.wake_word import WakeConfig, apply_wake_gate
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,20 @@ ServerEvent = Union[
 ]
 
 RealtimeEvent = Union[ClientEvent, ServerEvent]
+
+
+class WakeStateEvent(BaseModel):
+    """Custom server event telling the UI whether the assistant is awake.
+
+    Not part of the OpenAI Realtime schema — a Voxera extension the web UI
+    listens for to show a "sleeping" vs "listening" state. ``enabled`` is False
+    when wake-word gating is off, so the UI can hide the sleeping state entirely.
+    """
+
+    type: Literal["voxera.wake_state"] = "voxera.wake_state"
+    enabled: bool = False
+    awake: bool = True
+    transition: Literal["init", "woke", "slept", "none"] = "none"
 
 
 class UsageMetrics(BaseModel):
@@ -157,6 +173,10 @@ class ConnState(BaseModel):
     current_response_params: RealtimeResponseCreateParams | None = None
     response_usage: UsageMetrics = Field(default_factory=UsageMetrics)
     assistant_transcript: str = ""
+    # Wake-word gate: while False the assistant ignores speech until it hears a
+    # wake phrase. Seeded at register() from require_wake_word (gating off =>
+    # always awake).
+    awake: bool = True
 
 
 class RealtimeService:
@@ -172,10 +192,14 @@ class RealtimeService:
         text_prompt_queue: Queue[TextPromptItem] | None = None,
         should_listen: ThreadingEvent | None = None,
         chat_size: int = 10,
+        cancel_scope: CancelScope | None = None,
+        wake_config: WakeConfig | None = None,
     ) -> None:
         self.text_prompt_queue = text_prompt_queue
         self.should_listen = should_listen
         self._chat_size = chat_size
+        self.cancel_scope = cancel_scope
+        self.wake_config = wake_config or WakeConfig()
         self._conns: dict[str, ConnState] = {}
         self.total_usage = GlobalUsageMetrics()
 
@@ -197,7 +221,12 @@ class RealtimeService:
 
     def register(self) -> str:
         """Register a new connection and return its session_id."""
-        state = ConnState(runtime_config=RuntimeConfig(chat=Chat(self._chat_size)))
+        state = ConnState(
+            runtime_config=RuntimeConfig(chat=Chat(self._chat_size)),
+            # When wake-word gating is on, a fresh connection starts idle until it
+            # hears a wake phrase. Otherwise it's awake from the first word.
+            awake=not self.wake_config.require_wake_word,
+        )
         self._conns[state.session_id] = state
         self.total_usage.connections += 1
         return state.session_id
@@ -248,6 +277,14 @@ class RealtimeService:
     def build_session_created(self, conn_id: str) -> SessionCreatedEvent:
         return self.session.build_session_created(conn_id)
 
+    def build_wake_state(self, conn_id: str, transition: str = "init") -> WakeStateEvent:
+        """Snapshot the connection's wake state for the UI (sent on connect)."""
+        return WakeStateEvent(
+            enabled=self.wake_config.require_wake_word,
+            awake=self._state(conn_id).awake,
+            transition=transition,  # type: ignore[arg-type]
+        )
+
     def handle_session_update(self, conn_id: str, event: SessionUpdateEvent) -> Optional[RealtimeErrorEvent]:
         return self.session.handle_session_update(conn_id, event)
 
@@ -294,11 +331,83 @@ class RealtimeService:
         st = self._state(conn_id)
         cfg = st.runtime_config
         transcript = event.transcript
+
+        # Wake-word gate. When gating is enabled and the connection is idle, drop
+        # everything until a wake phrase; while awake, a sleep phrase returns it to
+        # idle (and barges in on any in-flight reply). A no-op when gating is off.
+        if self.wake_config.require_wake_word:
+            gate = apply_wake_gate(transcript, st.awake, self.wake_config)
+            was_awake = st.awake
+            st.awake = gate.awake
+            if gate.transition in ("woke", "slept"):
+                # Tell the UI so it can flip between the sleeping and listening
+                # visual states.
+                events.append(self.build_wake_state(conn_id, gate.transition))
+            if gate.transition == "woke":
+                logger.info("Wake word detected — assistant is now listening.")
+            elif gate.transition == "slept":
+                logger.info("Sleep word detected — assistant is now idle.")
+                # Cut off a reply that's still generating/playing so "Stop Voxera"
+                # works as a barge-in, matching the client-cancel path.
+                if was_awake and self.cancel_scope is not None:
+                    self.cancel_scope.cancel()
+            if gate.forward_text is None:
+                if (
+                    gate.transition == "woke"
+                    and self.wake_config.greeting_enabled
+                    and self.text_prompt_queue is not None
+                ):
+                    # Bare wake ("Hey Voxera" with no request): greet out loud
+                    # instead of listening silently. Run a normal LLM turn anchored
+                    # on the wake utterance, steered by a per-turn greeting
+                    # instruction. Persona/voice rules and reply-language handling
+                    # (the model's own language directive) are preserved because we
+                    # append the greeting directive to the session instructions
+                    # rather than replacing them.
+                    cfg.chat.add_item(make_user_message(transcript))
+                    # Same re-arm as the normal turn (lines below) so barge-in works
+                    # and the greeting audio isn't dropped by the discard guard.
+                    if self.should_listen is not None:
+                        self.should_listen.set()
+                    if self.cancel_scope is not None:
+                        self.cancel_scope.new_response()
+                    base_instructions = (cfg.session.instructions or "").strip()
+                    greeting_instructions = f"{base_instructions}\n\n{self.wake_config.greeting_prompt}".strip()
+                    self.text_prompt_queue.put(
+                        GenerateResponseRequest(
+                            runtime_config=cfg,
+                            language_code=event.language_code,
+                            response=RealtimeResponseCreateParams(instructions=greeting_instructions),
+                        )
+                    )
+                    return events
+                # Suppressed (asleep, a sleep phrase, or greeting disabled): no LLM
+                # turn. Re-arm listening ourselves (VAD cleared should_listen when
+                # this utterance ended, and no response will run to re-arm it) so the
+                # next phrase is still heard.
+                if self.should_listen is not None:
+                    self.should_listen.set()
+                return events
+            transcript = gate.forward_text
+
         if transcript:
             cfg.chat.add_item(make_user_message(transcript))
 
         queue = self.text_prompt_queue
         if queue and transcript:
+            # Starting a new (implicit) response turn. Two things must happen here so
+            # barge-in works and the reply isn't swallowed:
+            #  1. Re-enable listening now (the VAD is deaf while should_listen is clear)
+            #     so the user can interrupt during STT+LLM latency, not only once audio
+            #     starts playing. No audio is playing yet, so there's no echo risk.
+            #  2. Clear the send-loop discard guard for this new turn (the client
+            #     response.create path does this via cancel_scope.new_response(); the
+            #     implicit VAD->STT->LLM turn otherwise never does, so a fresh reply's
+            #     audio can get dropped after a prior barge-in cancel).
+            if self.should_listen is not None:
+                self.should_listen.set()
+            if self.cancel_scope is not None:
+                self.cancel_scope.new_response()
             queue.put(
                 GenerateResponseRequest(
                     runtime_config=cfg,

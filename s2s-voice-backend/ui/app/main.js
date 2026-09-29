@@ -21,7 +21,25 @@ import { $, truncateError, DEBUG } from "./ui/dom.js";
 import { ChatView } from "./ui/chat.js";
 import { Account } from "./ui/account.js";
 
-const DEFAULT_VOICE = "Aiden";
+// Must be one of the #voice <option> values below (Kokoro voice IDs). "Aiden" was
+// invalid for Kokoro/OmniVoice and got sent as the session voice, causing Kokoro to
+// 404 on voices/Aiden.pt and OmniVoice /design to reject it.
+const DEFAULT_VOICE = "bm_fable";
+// Default speech-to-speech server URL (direct mode), used on first run when the
+// user hasn't saved one yet; still overridable in Settings. Priority:
+//   1. a saved URL in localStorage (the user's own choice)
+//   2. the deploy's S2S_DIRECT_URL env, delivered via /api/config (see fetchConfig)
+//   3. this same-origin fallback — correct for the all-in-one, where Caddy fronts
+//      the UI and backend on one host, so no per-deployment IP needs hardcoding.
+function sameOriginWsUrl() {
+  try {
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    return `${proto}//${location.host}/v1/realtime`;
+  } catch {
+    return "";
+  }
+}
+const DEFAULT_DIRECT_URL = sameOriginWsUrl();
 const DEFAULT_INSTRUCTIONS =
   "You are a friendly voice assistant. " +
   "Keep replies short, warm, and spoken. Avoid long monologues.";
@@ -44,6 +62,8 @@ const STORAGE_KEYS = {
   tools: "s2s.ws.tools",
   searchKey: "s2s.ws.searchKey",
   noiseGate: "s2s.ws.noiseGate",
+  // Whether the mic starts live (unmuted) when the app opens. Default on.
+  micDefault: "s2s.ws.micDefault",
 };
 
 // ── Noise gate ──────────────────────────────────────────────────────────────
@@ -56,7 +76,10 @@ const STORAGE_KEYS = {
 // where the gate cuts on the same scale as the level bar.
 const GATE_OFF_DB = -66; // slider minimum = off / bottom of the meter axis
 const GATE_MAX_DB = -3; // slider maximum = most aggressive / top of the meter axis
-const GATE_DEFAULT_DB = -50; // first-run default: a gentle gate, enabled
+// first-run default: gate OFF. A gate that's on (e.g. -50) can suppress the user's
+// barge-in below its threshold before it's ever sent, so the assistant can't be
+// interrupted. Users can still raise it in Settings if their room is noisy.
+const GATE_DEFAULT_DB = GATE_OFF_DB;
 
 /** @param {number} thresholdDb @returns {import("./ws/s2s-ws-client.js").NoiseGate} */
 function gateParams(thresholdDb) {
@@ -98,7 +121,7 @@ const SNAPSHOT_QUALITY = 0.7;
 
 function loadSettings() {
   return {
-    directUrl: localStorage.getItem(STORAGE_KEYS.directUrl) || "",
+    directUrl: localStorage.getItem(STORAGE_KEYS.directUrl) || DEFAULT_DIRECT_URL,
     voice: localStorage.getItem(STORAGE_KEYS.voice) || DEFAULT_VOICE,
     instructions: localStorage.getItem(STORAGE_KEYS.instructions) || DEFAULT_INSTRUCTIONS,
     noiseGate: loadGateThreshold(),
@@ -147,6 +170,17 @@ function saveTools() {
   localStorage.setItem(STORAGE_KEYS.tools, JSON.stringify(toolsEnabled));
 }
 
+/** Whether the mic should start live (unmuted) on connect. Defaults ON. */
+function loadMicDefault() {
+  const v = localStorage.getItem(STORAGE_KEYS.micDefault);
+  return v === null ? true : v === "1";
+}
+
+/** @param {boolean} on */
+function saveMicDefault(on) {
+  localStorage.setItem(STORAGE_KEYS.micDefault, on ? "1" : "0");
+}
+
 /** @type {Record<AppState, { caption: string; disabled: boolean }>} */
 const STATE_VIEWS = {
   idle:            { caption: "Tap to start",  disabled: false },
@@ -188,6 +222,10 @@ const orbWrap = $(".orb-wrap");
 const micBtn = $("#mic-btn");
 /** @type {HTMLButtonElement} */
 const stopBtn = $("#stop-btn");
+/** @type {HTMLParagraphElement} */
+const wakeHint = $("#wake-hint");
+/** @type {HTMLInputElement} */
+const micDefaultInput = $("#mic-default");
 /** @type {HTMLElement} */
 const queueActions = $("#queue-actions");
 /** @type {HTMLButtonElement} */
@@ -263,6 +301,17 @@ const settingsForm = /** @type {HTMLFormElement} */ (settingsModal.querySelector
 let currentState = "idle";
 let settings = loadSettings();
 
+// Guard against a stale/invalid saved voice (e.g. the old "Aiden" default, which
+// isn't a real Kokoro voice and made Kokoro 404 on voices/Aiden.pt). If the saved
+// voice isn't one of the dropdown options, fall back to the default and persist.
+(function sanitizeVoice() {
+  const valid = Array.from(inputVoice.options).some((o) => o.value === settings.voice);
+  if (!valid) {
+    settings.voice = DEFAULT_VOICE;
+    try { localStorage.setItem(STORAGE_KEYS.voice, DEFAULT_VOICE); } catch (e) {}
+  }
+})();
+
 // ── Connection target ────────────────────────────────────────────────────────
 // Two modes, decided by the deploy via /api/config:
 //   • LOAD_BALANCER_URL set  -> original flow: POST the same-origin /api/session
@@ -335,6 +384,83 @@ let client = null;
 /** @type {MediaStream | null} */
 let micStream = null;
 let micMuted = false;
+/** User preference: start the mic live (unmuted) on connect. */
+let micOnByDefault = loadMicDefault();
+
+// ── Wake-word state ─────────────────────────────────────────────────────────
+// Driven by the backend's `voxera.wake_state` event. When gating is on, the orb
+// shows a distinct "sleeping" look until the wake word ("Hey Voxera") is heard.
+let wakeGating = false;
+let wakeAwake = true;
+let wakeWokeTimer = 0;
+
+/** The live AudioContext, held so a first user gesture can resume it if the
+ *  browser started it suspended (autoplay policy) during an auto-start. */
+let activeAudioContext = null;
+
+/** Resume a suspended AudioContext on the first user interaction — needed when
+ *  the assistant auto-starts on load before any gesture, so TTS playback isn't
+ *  silently blocked. */
+function resumeActiveAudio() {
+  try {
+    if (activeAudioContext && activeAudioContext.state === "suspended") {
+      void activeAudioContext.resume().catch(() => {});
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Apply the "mic on by default" preference to the live capture (mute layers:
+ *  the MediaStreamTrack + the ws client's send guard + the button visual). */
+function applyMicDefault() {
+  const muted = !micOnByDefault;
+  micMuted = muted;
+  if (micStream) for (const t of micStream.getAudioTracks()) t.enabled = !muted;
+  if (client) client.setMuted(muted);
+  micBtn.classList.toggle("muted", muted);
+  micBtn.setAttribute("aria-label", muted ? "Unmute" : "Mute");
+  micBtn.title = muted ? "Unmute" : "Mute";
+}
+
+/** Reflect the wake-word gate state on the orb + status chip. */
+function renderWakeHint() {
+  if (!wakeGating) {
+    wakeHint.hidden = true;
+    return;
+  }
+  if (wakeAwake) {
+    wakeHint.textContent = "Listening — say “Stop Voxera” to pause";
+    wakeHint.className = "wake-hint awake";
+  } else {
+    wakeHint.textContent = "Say “Hey Voxera” to start";
+    wakeHint.className = "wake-hint sleeping";
+  }
+  wakeHint.hidden = false;
+}
+
+/** @param {{ enabled: boolean; awake: boolean; transition: string }} detail */
+function applyWakeState(detail) {
+  wakeGating = !!detail.enabled;
+  wakeAwake = !!detail.awake;
+  document.body.classList.toggle("wake-gating", wakeGating);
+  document.body.classList.toggle("wake-sleeping", wakeGating && !wakeAwake);
+  // A short "just woke" flash so the wake is unmistakable.
+  if (detail.transition === "woke") {
+    document.body.classList.add("wake-woke");
+    window.clearTimeout(wakeWokeTimer);
+    wakeWokeTimer = window.setTimeout(() => document.body.classList.remove("wake-woke"), 1500);
+  }
+  renderWakeHint();
+}
+
+function resetWakeState() {
+  wakeGating = false;
+  wakeAwake = true;
+  window.clearTimeout(wakeWokeTimer);
+  document.body.classList.remove("wake-gating", "wake-sleeping", "wake-woke");
+  wakeHint.hidden = true;
+}
 
 /** @param {AppState} next */
 function setState(next) {
@@ -400,6 +526,7 @@ function openSettings() {
   syncConnectionUi();
   inputVoice.value = settings.voice;
   inputInstructions.value = settings.instructions;
+  micDefaultInput.checked = micOnByDefault;
   syncGateUi();
   updateRestartAvailability();
   settingsModal.showModal();
@@ -831,6 +958,11 @@ async function fetchConfig() {
       allowDirect = json.allowDirect ?? !lbMode;
       // The conversation-time limiter rides on the LB being present.
       limiterOn = lbMode;
+      // Deploy default connection target (S2S_DIRECT_URL env). Apply it only when
+      // the user hasn't saved their own URL, so their choice always wins.
+      if (json.directUrl && !localStorage.getItem(STORAGE_KEYS.directUrl)) {
+        settings.directUrl = json.directUrl;
+      }
     }
     // Non-OK response: leave the fail-open default (allowDirect = true).
   } catch {
@@ -1147,6 +1279,9 @@ async function doStart(audioContext = null) {
   // until after the getUserMedia / session-creation awaits below, it would stay
   // suspended and the whole pipeline would be silent.
   if (!audioContext) audioContext = createResumedAudioContext();
+  // Hold the context so a first user gesture can resume it if an auto-start
+  // began before any interaction (autoplay policy).
+  activeAudioContext = audioContext;
 
   // Prime the mic permission now (get the prompt out of the way up front), then
   // release it. The real capture stream is acquired only once a slot is granted
@@ -1244,6 +1379,10 @@ async function doStart(audioContext = null) {
     const { rms } = /** @type {CustomEvent<{ rms: number }>} */ (e).detail;
     paintInputLevel(rms);
   });
+  c.addEventListener("wake", (e) => {
+    const detail = /** @type {CustomEvent<{ enabled: boolean; awake: boolean; transition: string }>} */ (e).detail;
+    applyWakeState(detail);
+  });
 
   try {
     await c.connect();
@@ -1254,6 +1393,10 @@ async function doStart(audioContext = null) {
     if (audioContext) void audioContext.close().catch(() => {});
     throw err;
   }
+
+  // Honour the "microphone on by default" preference now the capture stream
+  // exists (acquired during connect()).
+  applyMicDefault();
 }
 
 // ── Conversation-time heartbeat ─────────────────────────────────────────────
@@ -1389,6 +1532,8 @@ async function teardown() {
   // on the page), so we leave it on here — only the camera toggle stops it.
   micMuted = false;
   micBtn.classList.remove("muted");
+  resetWakeState();
+  activeAudioContext = null;
   setState("idle");
   // Refresh the chip's remaining-today after the budget moved.
   if (limiterOn) void account.refresh();
@@ -1414,6 +1559,37 @@ void fetchConfig();
 // react to later permission changes (re-grant after a denial re-enables it).
 void autoStartCamera();
 void watchCameraPermission();
+
+// The mic-default toggle persists immediately and applies live if a call is up.
+micDefaultInput.checked = micOnByDefault;
+micDefaultInput.addEventListener("change", () => {
+  micOnByDefault = micDefaultInput.checked;
+  saveMicDefault(micOnByDefault);
+  // If a session is live, apply right away so the change is felt immediately.
+  if (client && micStream) applyMicDefault();
+});
+
+// A suspended AudioContext (auto-start before any gesture) resumes on the first
+// interaction so TTS plays. Kept live so a later re-suspend also recovers.
+document.addEventListener("pointerdown", resumeActiveAudio, { passive: true });
+document.addEventListener("keydown", resumeActiveAudio);
+
+/** Always-on: connect + go live on load so the assistant is ready to hear the
+ *  wake word without a click. Falls back to tap-to-start if the browser needs a
+ *  user gesture for mic/audio (e.g. permission not yet granted). */
+async function autoStartAssistant() {
+  if (currentState !== "idle") return;
+  if (missingServerUrl()) return; // nothing to dial yet — leave the orb tappable
+  try {
+    await doStart();
+  } catch (err) {
+    console.warn("[main] auto-start deferred; tap the orb to start:", err);
+    try { await teardown(); } catch { /* ignore */ }
+    setState("idle");
+    setCaption("Tap to start");
+  }
+}
+void autoStartAssistant();
 
 // Reconcile a live session if the tab is closed/hidden mid-call (no teardown).
 window.addEventListener("pagehide", () => { endTrackedSession(); endQueueTicket(); });

@@ -9,6 +9,7 @@ Runtime-supported values in `s2s_pipeline.py`:
 - `pocket` → `pocket_tts_handler.py`
 - `kokoro` → `kokoro_handler.py`
 - `qwen3` → `qwen3_tts_handler.py`
+- `omnivoice` → `omnivoice_handler.py` (remote HTTP service, not in-process)
 
 Deprecated TTS implementations, including MeloTTS, live in [`../../../archive/TTS`](../../../archive/TTS) and are no longer wired into `s2s_pipeline.py`.
 
@@ -121,6 +122,39 @@ To benchmark the Apple Silicon MLX variants side by side:
 ```
 
 This will run separate benchmark entries for `qwen3[bf16]`, `qwen3[4bit]`, `qwen3[6bit]`, and `qwen3[8bit]`.
+
+### 6) OmniVoice (`--tts omnivoice`)
+
+Primary args prefix: `--omnivoice_*`. Unlike the other engines, OmniVoice runs as a
+**separate container** (see [`../../../../../ominivoice`](../../../../../ominivoice)) exposing a
+FastAPI service; this handler POSTs text to it and streams back the returned WAV. The
+container must share the backend's docker network so `omnivoice` resolves by name.
+
+Voice design (no reference clip needed):
+
+```bash
+python s2s_pipeline.py \
+  --tts omnivoice \
+  --omnivoice_base_url http://omnivoice:8001 \
+  --omnivoice_mode design \
+  --omnivoice_instruct "Egyptian Arabic accent, calm female voice"
+```
+
+Voice cloning (reference clip mounted into this container):
+
+```bash
+python s2s_pipeline.py \
+  --tts omnivoice \
+  --omnivoice_mode synthesize \
+  --omnivoice_ref_audio /refs/speaker.wav \
+  --omnivoice_ref_text "transcription of the reference clip"
+```
+
+Behavior:
+- `--omnivoice_mode auto` picks `synthesize` when a `--omnivoice_ref_audio` is set, else `design`.
+- Coalesces queued text chunks into one request (OmniVoice synthesizes a full utterance per call).
+- Decodes the 24 kHz WAV, resamples to the 16 kHz pipeline rate, and streams `--omnivoice_blocksize` chunks.
+- Probes `/health` at startup; a bad URL is logged (synthesis is retried per request).
 
 ## Setup
 

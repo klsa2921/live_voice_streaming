@@ -26,11 +26,12 @@ from openai.types.responses import (
 )
 
 from speech_to_speech.baseHandler import BaseHandler
-from speech_to_speech.LLM.chat import Chat, make_system_message, make_user_message
+from speech_to_speech.LLM.chat import Chat, make_system_message
 from speech_to_speech.LLM.utils import remove_unspeechable, resolve_auto_language
 from speech_to_speech.LLM.voice_prompt import build_voice_system_prompt
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.handler_types import LLMIn, LLMOut
+from speech_to_speech.STT import language_selector
 from speech_to_speech.pipeline.messages import (
     EndOfResponse,
     LLMResponseChunk,
@@ -76,6 +77,17 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
 
         self.user_role = user_role
         self.client = OpenAI(api_key=api_key, base_url=base_url)
+        # Log the endpoint actually resolved by the OpenAI client (falls back to the
+        # official API when base_url is None), so retry/timeout logs are traceable.
+        self.base_url = str(self.client.base_url)
+        if not self.base_url.endswith("/"):
+            self.base_url += "/"
+        logger.info(
+            "%s using LLM endpoint: %sresponses (model=%s)",
+            self.__class__.__name__,
+            self.base_url,
+            self.model_name,
+        )
         self._extra_body = (
             {"chat_template_kwargs": {"enable_thinking": False}}
             if disable_thinking
@@ -137,8 +149,22 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         )
         self._apply_config(active_chat, instructions)
         language_code, lang_name = resolve_auto_language(language_code)
-        if lang_name and self.enable_lang_prompt:
-            active_chat.add_item(make_user_message(f"Please reply to my message in {lang_name}."))
+        # A UI-selected fixed language is an explicit user choice: always honor it,
+        # regardless of the enable_lang_prompt gate. In 'auto' mode fall back to the
+        # per-utterance detected language (opt-in via enable_lang_prompt).
+        forced_lang = language_selector.language_name()
+        lang_directive = forced_lang or (lang_name if self.enable_lang_prompt else None)
+        if lang_directive:
+            # System (not user) directive so the model silently obeys instead of
+            # acknowledging it ("Sure, I'll reply in Telugu…"). Forbid announcing the
+            # language so it just answers directly in the target language.
+            active_chat.add_item(
+                make_system_message(
+                    f"Always respond in {lang_directive}. Do not mention, announce, translate, or "
+                    f"comment on the language or any language switch — simply answer the user's "
+                    f"message directly and naturally in {lang_directive}."
+                )
+            )
 
         optional_kwargs: dict[str, Any] = {}
         if req_tools is not None:
@@ -158,13 +184,12 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
         input_tokens = 0
         output_tokens = 0
         try:
-            print(self._extra_body)
+            logger.debug("POST %sresponses (model=%s, extra_body=%s)", self.base_url, self.model_name, self._extra_body)
             api_response = self.client.responses.create(
                 model=self.model_name,
                 input=active_chat.to_responses_api_chat(),
                 stream=self.stream,
-                # extra_body=self._extra_body,
-                # extra_body={"enable_thinking": False},
+                extra_body=self._extra_body,
                 timeout=self.request_timeout,
                 **optional_kwargs,
             )
@@ -260,7 +285,8 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                                     status="in_progress",
                                 )
                             )
-                            assert (hasattr(item, "call_id") and item.call_id is not None) and item.id is not None
+                            if getattr(item, "call_id", None) is None or item.id is None:
+                                raise ValueError("add_item did not assign call_id/id to the function_call")
                             message.call_id = item.call_id
                             message.id = item.id
                             tools.append(message)
@@ -301,6 +327,15 @@ class ResponsesApiModelHandler(BaseHandler[LLMIn, LLMOut]):
                 text="Wow I'm a bit slow today, could you repeat that?",
                 runtime_config=runtime_config,
                 response=response,
+            )
+        except Exception:
+            # Any other failure (HTTP 5xx/APIError, ConnectError, a parse/validation
+            # error, ...) must NOT propagate: it would be swallowed by BaseHandler
+            # without an EndOfResponse, leaving the mic wedged until the ~15s
+            # should_listen watchdog fires. Log it and fall through to the tail so
+            # the re-arm sentinel is guaranteed for every turn.
+            logger.error(
+                "LLM request/stream failed; ending response so the mic re-arms", exc_info=True
             )
         finally:
             if api_response is not None and hasattr(api_response, "close"):

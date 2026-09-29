@@ -1,0 +1,147 @@
+# ============================================================================
+#  Voxera — ALL-IN-ONE on a single Linux host.
+#
+#  Runs the whole stack on one machine, one Docker network:
+#    s2s    -> voice backend (VAD/STT/TTS + LLM glue), plain HTTP on 8765 (internal)
+#    ui     -> web frontend, plain HTTP on 7860 (internal)
+#    caddy  -> TLS front door, the ONLY exposed port -> https://<host>:3035
+#
+#  Because all three share the `voxera` network, Caddy reaches the backend as
+#  http://s2s:8765 and the UI as http://ui:7860 by name — no host IPs, no
+#  cross-subnet firewall, no 502 "EOF". One HTTPS origin => mic + wss just work.
+#
+#  Prereqs:
+#    1) GPU + NVIDIA container toolkit on this host.
+#    2) A TLS cert for the IP/host you'll browse to:
+#         bash caddy/gen-cert.sh <this-host-ip>      # e.g. 192.168.1.6
+#    3) The external LLM network must exist (where vLLM Gemma runs):
+#         docker network create docker_jupyter_app-network   # if not already there
+#       and start ../vllm-gemma on that same network.
+#
+#  Run:
+#    docker compose -f docker-compose.all.yml up -d --build
+#    # open:  https://<this-host-ip>:3035
+# ============================================================================
+services:
+
+  # ---- Voice backend (GPU) -------------------------------------------------
+  s2s:
+    image: ${S2S_IMAGE:-s2s-realtime:local}
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-pytorch/pytorch:2.1.2-cuda12.1-cudnn8-runtime}
+        S2S_EXTRAS: ${S2S_EXTRAS:-faster-whisper,kokoro,websocket}
+    container_name: s2s-realtime
+    restart: unless-stopped
+
+    # No host port needed — Caddy reaches it internally as s2s:8765.
+    # Uncomment to also expose it on the host for debugging:
+    # ports:
+    #   - "8765:8765"
+
+    environment:
+      HF_HOME: /root/.cache/huggingface
+
+    volumes:
+      - ./cache/huggingface:/root/.cache/huggingface   # STT + TTS weights
+      - ./cache/torch:/root/.cache/torch               # Silero VAD
+      - ./cache/nltk:/root/nltk_data                   # TTS text frontend
+
+    # Call the baked venv binary directly (see docker-compose.yml note).
+    command:
+      - /usr/src/app/.venv/bin/speech-to-speech
+      - --mode
+      - realtime
+      - --device
+      - cuda
+      - --ws_host
+      - "0.0.0.0"
+      - --ws_port
+      - "8765"
+      - --enable_live_transcription
+      - "False"
+      - --thresh
+      - "${VAD_THRESH:-0.6}"
+      - --min_silence_ms
+      - "${VAD_MIN_SILENCE_MS:-700}"
+      - --min_speech_ms
+      - "${VAD_MIN_SPEECH_MS:-500}"
+      - --speech_pad_ms
+      - "${VAD_SPEECH_PAD_MS:-500}"
+      - --stt
+      - ${STT:-faster-whisper}
+      - --faster_whisper_stt_model_name
+      - ${STT_MODEL:-large-v3}
+      - --faster_whisper_stt_compute_type
+      - ${STT_COMPUTE:-float16}
+      - --tts
+      - ${TTS:-kokoro}
+      - --kokoro_model_name
+      - ${KOKORO_MODEL:-hexgrad/Kokoro-82M}
+      - --kokoro_voice
+      - ${KOKORO_VOICE:-bm_fable}
+      - --llm_backend
+      - responses-api
+      - --model_name
+      - ${LLM_MODEL:-gemma4}
+      - --responses_api_api_key
+      - ${LLM_API_KEY:-not-needed}
+      - --responses_api_base_url
+      - ${LLM_BASE_URL:-http://vllm-gemma:8000/v1}
+
+    networks:
+      - voxera      # shared with caddy/ui (Caddy proxies /v1/* here)
+      - llmnet      # external net where vLLM Gemma lives
+
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  # ---- Web UI (plain HTTP; Caddy adds TLS) ---------------------------------
+  ui:
+    image: ${UI_IMAGE:-s2s-ui:local}
+    build:
+      context: ./ui
+      args:
+        UI_BASE_IMAGE: ${UI_BASE_IMAGE:-python:3.11-slim}
+    container_name: voxera-ui
+    restart: unless-stopped
+    networks:
+      - voxera
+
+  # ---- Caddy: single TLS front door, the ONLY exposed port -----------------
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.9.1}
+    container_name: voxera-caddy
+    restart: unless-stopped
+    depends_on:
+      - ui
+      - s2s
+    ports:
+      - "${HTTPS_PORT:-3035}:3035"       # https://<host>:3035  (UI + wss)
+    environment:
+      # Same-host: reach the backend container by name over the voxera network.
+      S2S_UPSTREAM: s2s:8765
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/etc/caddy/certs:ro    # self-signed cert (SANs incl. your IP)
+      - caddy_data:/data
+    networks:
+      - voxera
+
+networks:
+  # Internal network for the three co-located services.
+  voxera:
+    driver: bridge
+  # External network shared with the vLLM Gemma container.
+  llmnet:
+    external: true
+    name: ${LLM_NETWORK:-docker_jupyter_app-network}
+
+volumes:
+  caddy_data:

@@ -1,0 +1,148 @@
+# ============================================================================
+#  Voxera — LOCAL stack for a machine WITHOUT a GPU (e.g. a dev laptop).
+#
+#  All models run REMOTELY; this box only runs the lightweight glue:
+#     s2s    -> voice backend  (Silero VAD on CPU + HTTP clients, realtime WS :8765)
+#     ui     -> web frontend   (plain HTTP :7860)
+#     caddy  -> TLS front door (the ONLY published port -> https://localhost:3035)
+#
+#  Remote models (set in .env):
+#     LLM_BASE_URL  -> vLLM gemma (Responses API)
+#     OMNIVOICE_URL -> OmniVoice TTS
+#     WHISPER_URL   -> OpenAI-compatible Whisper (/v1/audio/transcriptions)
+#
+#  Run:   docker compose -f docker-compose.cpu.yml up -d --build
+#  Open:  https://localhost:3035   (self-signed cert: click through the warning)
+# ============================================================================
+services:
+
+  # ---- The voice backend (VAD local on CPU; STT/LLM/TTS remote) ------------
+  s2s:
+    image: ${S2S_IMAGE:-s2s-realtime:local}
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-pytorch/pytorch:2.1.2-cuda12.1-cudnn8-runtime}
+        S2S_EXTRAS: ${S2S_EXTRAS:-faster-whisper,kokoro,websocket}
+    container_name: s2s-realtime
+    restart: unless-stopped
+
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      OMNIVOICE_REF_DIR: /data/voice_refs
+      # LLM API key via env (NOT argv, which is visible in ps/docker inspect).
+      LLM_API_KEY: ${LLM_API_KEY:-not-needed}
+
+    volumes:
+      - ./cache/huggingface:/root/.cache/huggingface
+      - ./cache/torch:/root/.cache/torch               # Silero VAD (downloads once)
+      - ./cache/nltk:/root/nltk_data
+      - ./cache/voice_refs:/data/voice_refs            # uploaded OmniVoice reference voices
+
+    command:
+      - /usr/src/app/.venv/bin/speech-to-speech
+      - --mode
+      - realtime
+      # No GPU here: VAD (the only local model) runs on CPU.
+      - --device
+      - cpu
+      - --ws_host
+      - "0.0.0.0"
+      - --ws_port
+      - "8765"
+      - --enable_live_transcription
+      - "False"
+      - --stream_batch_sentences
+      - "${STREAM_BATCH_SENTENCES:-1}"
+      # ---- Wake word ----
+      - --require_wake_word
+      - "${REQUIRE_WAKE_WORD:-True}"
+      - --wake_phrases
+      - "${WAKE_PHRASES:-hey voxera,hello voxera,hi voxera}"
+      - --sleep_phrases
+      - "${SLEEP_PHRASES:-stop voxera,goodbye voxera,bye voxera}"
+      - --wake_greeting
+      - "${WAKE_GREETING:-True}"
+      # ---- VAD (turn detection) ----
+      - --thresh
+      - "${VAD_THRESH:-0.6}"
+      - --min_silence_ms
+      - "${VAD_MIN_SILENCE_MS:-700}"
+      - --min_speech_ms
+      - "${VAD_MIN_SPEECH_MS:-300}"
+      - --speech_pad_ms
+      - "${VAD_SPEECH_PAD_MS:-500}"
+      # ---- STT: remote OpenAI-compatible Whisper ----
+      - --stt
+      - remote-whisper
+      - --remote_whisper_base_url
+      - ${WHISPER_URL:-http://int-rke-worker03.int.taqniat.ae:30638/v1}
+      - --remote_whisper_model
+      - ${WHISPER_MODEL:-whisper-large-v3}
+      # ---- TTS: remote OmniVoice ----
+      - --tts
+      - omnivoice
+      - --omnivoice_base_url
+      - ${OMNIVOICE_URL:-http://int-rke-worker03.int.taqniat.ae:31733}
+      - --omnivoice_mode
+      - ${OMNIVOICE_MODE:-auto}
+      - --omnivoice_instruct
+      - ${OMNIVOICE_INSTRUCT:-american accent}
+      - --omnivoice_ref_audio
+      - ${OMNIVOICE_REF_AUDIO:-}
+      - --omnivoice_ref_text
+      - ${OMNIVOICE_REF_TEXT:-}
+      - --omnivoice_speed
+      - ${OMNIVOICE_SPEED:-1.0}
+      - --omnivoice_inter_sentence_silence_ms
+      - "${OMNIVOICE_SILENCE_MS:-250}"
+      # ---- LLM: remote vLLM Responses API ----
+      - --llm_backend
+      - responses-api
+      - --model_name
+      - ${LLM_MODEL:-gemma-4-12b}
+      - --responses_api_base_url
+      - ${LLM_BASE_URL:-http://int-rke-worker03.int.taqniat.ae:32469/v1}
+
+    networks:
+      - voxera
+
+  # ---- Web UI (plain HTTP; Caddy adds TLS in front) ------------------------
+  ui:
+    image: ${UI_IMAGE:-s2s-ui:local}
+    build:
+      context: ./ui
+      args:
+        UI_BASE_IMAGE: ${UI_BASE_IMAGE:-harbor.int.taqniat.ae/library/python:3.11-slim}
+    container_name: voxera-ui
+    restart: unless-stopped
+    networks:
+      - voxera
+
+  # ---- Caddy: single TLS front door, the ONLY published port ---------------
+  caddy:
+    image: ${CADDY_IMAGE:-harbor.int.taqniat.ae/library/caddy:2.9.1}
+    container_name: voxera-caddy
+    restart: unless-stopped
+    depends_on:
+      - ui
+      - s2s
+    ports:
+      - "${HTTPS_PORT:-3035}:3035"   # https://localhost:3035 (UI) + wss .../v1/realtime (backend)
+    environment:
+      # PINNED: reach the local backend by name, overriding any split-topology
+      # S2S_UPSTREAM from .env.
+      S2S_UPSTREAM: s2s:8765
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/certs:/etc/caddy/certs:ro   # self-signed cert (SANs incl. localhost)
+      - caddy_data:/data
+    networks:
+      - voxera
+
+networks:
+  voxera:
+    driver: bridge
+
+volumes:
+  caddy_data:

@@ -10,7 +10,6 @@ from rich.console import Console
 from speech_to_speech.baseHandler import BaseHandler
 from speech_to_speech.pipeline.handler_types import STTIn, STTOut
 from speech_to_speech.pipeline.messages import Transcription
-from speech_to_speech.STT import language_selector
 
 console = Console()
 
@@ -37,8 +36,10 @@ class FasterWhisperSTTHandler(BaseHandler[STTIn, STTOut]):
     def process(self, vad_audio: STTIn) -> Iterator[STTOut]:
         logger.debug("infering faster whisper...")
 
-        # Read the UI-selected language fresh each utterance (None => auto-detect).
-        self.gen_kwargs["language"] = language_selector.resolve_for_whisper()
+        # STT is decoupled from the reply language: always AUTO-DETECT so the user
+        # can speak any language and get a correct transcript. The reply language is
+        # a separate setting (language_selector) applied by the LLM handlers, not here.
+        self.gen_kwargs["language"] = None
 
         segments, info = self.model.transcribe(vad_audio.audio, **self.gen_kwargs)
         output_text = []
@@ -51,9 +52,13 @@ class FasterWhisperSTTHandler(BaseHandler[STTIn, STTOut]):
 
         logger.debug("finished whisper inference")
         if pred_text:
+            detected = getattr(info, "language", None)
             console.print(f"[yellow]USER: {pred_text}")
+            console.print(f"[dim]Detected language: {detected}[/dim]")
 
-            yield Transcription(text=pred_text)
+            # Surface the auto-detected language so it can drive the reply/TTS when
+            # the reply language is set to "auto", and so it shows up in logs.
+            yield Transcription(text=pred_text, language_code=detected)
         else:
             logger.debug("no text detected. skipping...")
 

@@ -10,6 +10,7 @@ from speech_to_speech.api.openai_realtime.service import RealtimeService
 from speech_to_speech.api.openai_realtime.websocket_router import create_app
 from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.queue_types import AudioInItem, AudioOutItem, TextEventItem, TextPromptItem
+from speech_to_speech.wake_word import WakeConfig
 
 logger = logging.getLogger(__name__)
 
@@ -35,18 +36,22 @@ class RealtimeServer:
         host: str = "0.0.0.0",
         port: int = 8765,
         chat_size: int = 10,
+        wake_config: WakeConfig | None = None,
+        internal_queues: list[Queue] | None = None,
     ) -> None:
         self.stop_event = stop_event
         self.input_queue = input_queue
         self.output_queue = output_queue
         self.text_output_queue = text_output_queue
         self.text_prompt_queue = text_prompt_queue
+        self.internal_queues = internal_queues or []
         self.should_listen = should_listen
         self.response_playing = response_playing
         self.cancel_scope = cancel_scope
         self.host = host
         self.port = port
         self.chat_size = chat_size
+        self.wake_config = wake_config or WakeConfig()
 
     def run(self) -> None:
         """Start the FastAPI/uvicorn server (called from a ThreadManager thread)."""
@@ -54,6 +59,8 @@ class RealtimeServer:
             text_prompt_queue=self.text_prompt_queue,
             should_listen=self.should_listen,
             chat_size=self.chat_size,
+            cancel_scope=self.cancel_scope,
+            wake_config=self.wake_config,
         )
         app = create_app(
             service=service,
@@ -64,6 +71,7 @@ class RealtimeServer:
             response_playing=self.response_playing,
             cancel_scope=self.cancel_scope,
             stop_event=self.stop_event,
+            internal_queues=self.internal_queues,
         )
 
         logger.info(f"OpenAI Realtime API server starting on ws://{self.host}:{self.port}/v1/realtime")

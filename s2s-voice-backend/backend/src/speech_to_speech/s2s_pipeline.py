@@ -35,8 +35,10 @@ from speech_to_speech.arguments_classes.paraformer_stt_arguments import Paraform
 from speech_to_speech.arguments_classes.parakeet_tdt_arguments import (
     ParakeetTDTSTTHandlerArguments,
 )
+from speech_to_speech.arguments_classes.omnivoice_tts_arguments import OmniVoiceTTSHandlerArguments
 from speech_to_speech.arguments_classes.pocket_tts_arguments import PocketTTSHandlerArguments
 from speech_to_speech.arguments_classes.qwen3_tts_arguments import Qwen3TTSHandlerArguments
+from speech_to_speech.arguments_classes.remote_whisper_stt_arguments import RemoteWhisperSTTHandlerArguments
 from speech_to_speech.arguments_classes.responses_api_language_model_arguments import (
     ResponsesApiLanguageModelHandlerArguments,
 )
@@ -62,6 +64,7 @@ from speech_to_speech.pipeline.queue_types import (
 from speech_to_speech.STT.transcription_notifier import TranscriptionNotifier
 from speech_to_speech.utils.thread_manager import ThreadManager
 from speech_to_speech.VAD.vad_handler import VADHandler
+from speech_to_speech.wake_word import WakeConfig
 
 # Ensure that the necessary NLTK resources are available
 try:
@@ -95,6 +98,7 @@ class ParsedArguments:
     faster_whisper_stt_handler_kwargs: FasterWhisperSTTHandlerArguments
     mlx_audio_whisper_stt_handler_kwargs: MLXAudioWhisperSTTHandlerArguments
     parakeet_tdt_stt_handler_kwargs: ParakeetTDTSTTHandlerArguments
+    remote_whisper_stt_handler_kwargs: RemoteWhisperSTTHandlerArguments
     language_model_handler_kwargs: LanguageModelHandlerArguments
     responses_api_language_model_handler_kwargs: ResponsesApiLanguageModelHandlerArguments
     chat_tts_handler_kwargs: ChatTTSHandlerArguments
@@ -102,6 +106,7 @@ class ParsedArguments:
     pocket_tts_handler_kwargs: PocketTTSHandlerArguments
     kokoro_tts_handler_kwargs: KokoroTTSHandlerArguments
     qwen3_tts_handler_kwargs: Qwen3TTSHandlerArguments
+    omnivoice_tts_handler_kwargs: OmniVoiceTTSHandlerArguments
 
 
 def rename_args(args: Any, prefix: str) -> None:
@@ -149,12 +154,14 @@ def parse_arguments() -> ParsedArguments:
             FasterWhisperSTTHandlerArguments,
             MLXAudioWhisperSTTHandlerArguments,
             ParakeetTDTSTTHandlerArguments,
+            RemoteWhisperSTTHandlerArguments,
             _lm_class,
             ChatTTSHandlerArguments,
             FacebookMMSTTSHandlerArguments,
             PocketTTSHandlerArguments,
             KokoroTTSHandlerArguments,
             Qwen3TTSHandlerArguments,
+            OmniVoiceTTSHandlerArguments,
         )
     )
 
@@ -178,6 +185,7 @@ def parse_arguments() -> ParsedArguments:
         faster_whisper_stt_handler_kwargs=by_type[FasterWhisperSTTHandlerArguments],
         mlx_audio_whisper_stt_handler_kwargs=by_type[MLXAudioWhisperSTTHandlerArguments],
         parakeet_tdt_stt_handler_kwargs=by_type[ParakeetTDTSTTHandlerArguments],
+        remote_whisper_stt_handler_kwargs=by_type[RemoteWhisperSTTHandlerArguments],
         language_model_handler_kwargs=by_type.get(LanguageModelHandlerArguments, LanguageModelHandlerArguments()),
         responses_api_language_model_handler_kwargs=by_type.get(
             ResponsesApiLanguageModelHandlerArguments, ResponsesApiLanguageModelHandlerArguments()
@@ -187,6 +195,7 @@ def parse_arguments() -> ParsedArguments:
         pocket_tts_handler_kwargs=by_type[PocketTTSHandlerArguments],
         kokoro_tts_handler_kwargs=by_type[KokoroTTSHandlerArguments],
         qwen3_tts_handler_kwargs=by_type[Qwen3TTSHandlerArguments],
+        omnivoice_tts_handler_kwargs=by_type[OmniVoiceTTSHandlerArguments],
     )
 
 
@@ -272,6 +281,7 @@ def prepare_all_args(
     faster_whisper_stt_handler_kwargs: FasterWhisperSTTHandlerArguments,
     mlx_audio_whisper_stt_handler_kwargs: MLXAudioWhisperSTTHandlerArguments,
     parakeet_tdt_stt_handler_kwargs: ParakeetTDTSTTHandlerArguments,
+    remote_whisper_stt_handler_kwargs: RemoteWhisperSTTHandlerArguments,
     language_model_handler_kwargs: LanguageModelHandlerArguments,
     responses_api_language_model_handler_kwargs: ResponsesApiLanguageModelHandlerArguments,
     chat_tts_handler_kwargs: ChatTTSHandlerArguments,
@@ -279,6 +289,7 @@ def prepare_all_args(
     pocket_tts_handler_kwargs: PocketTTSHandlerArguments,
     kokoro_tts_handler_kwargs: KokoroTTSHandlerArguments,
     qwen3_tts_handler_kwargs: Qwen3TTSHandlerArguments,
+    omnivoice_tts_handler_kwargs: OmniVoiceTTSHandlerArguments,
 ) -> None:
     prepare_module_args(
         module_kwargs,
@@ -301,6 +312,7 @@ def prepare_all_args(
     rename_args(paraformer_stt_handler_kwargs, "paraformer_stt")
     rename_args(mlx_audio_whisper_stt_handler_kwargs, "mlx_audio_whisper")
     rename_args(parakeet_tdt_stt_handler_kwargs, "parakeet_tdt")
+    rename_args(remote_whisper_stt_handler_kwargs, "remote_whisper")
     rename_args(language_model_handler_kwargs, "llm")
     rename_args(responses_api_language_model_handler_kwargs, "responses_api")
     rename_args(chat_tts_handler_kwargs, "chat_tts")
@@ -308,6 +320,7 @@ def prepare_all_args(
     rename_args(pocket_tts_handler_kwargs, "pocket_tts")
     rename_args(kokoro_tts_handler_kwargs, "kokoro")
     rename_args(qwen3_tts_handler_kwargs, "qwen3_tts")
+    rename_args(omnivoice_tts_handler_kwargs, "omnivoice")
 
 
 def initialize_queues_and_events() -> dict[str, Any]:
@@ -338,6 +351,7 @@ def build_pipeline(
     paraformer_stt_handler_kwargs: ParaformerSTTHandlerArguments,
     mlx_audio_whisper_stt_handler_kwargs: MLXAudioWhisperSTTHandlerArguments,
     parakeet_tdt_stt_handler_kwargs: ParakeetTDTSTTHandlerArguments,
+    remote_whisper_stt_handler_kwargs: RemoteWhisperSTTHandlerArguments,
     language_model_handler_kwargs: LanguageModelHandlerArguments,
     responses_api_language_model_handler_kwargs: ResponsesApiLanguageModelHandlerArguments,
     chat_tts_handler_kwargs: ChatTTSHandlerArguments,
@@ -345,6 +359,7 @@ def build_pipeline(
     pocket_tts_handler_kwargs: PocketTTSHandlerArguments,
     kokoro_tts_handler_kwargs: KokoroTTSHandlerArguments,
     qwen3_tts_handler_kwargs: Qwen3TTSHandlerArguments,
+    omnivoice_tts_handler_kwargs: OmniVoiceTTSHandlerArguments,
     queues_and_events: dict[str, Any],
 ) -> ThreadManager:
     stop_event = queues_and_events["stop_event"]
@@ -399,6 +414,7 @@ def build_pipeline(
             responses_api_language_model_handler_kwargs,
             kokoro_tts_handler_kwargs,
             qwen3_tts_handler_kwargs,
+            omnivoice_tts_handler_kwargs,
             pocket_tts_handler_kwargs,
             chat_tts_handler_kwargs,
             facebook_mms_tts_handler_kwargs,
@@ -422,6 +438,16 @@ def build_pipeline(
             host=websocket_streamer_kwargs.ws_host,
             port=websocket_streamer_kwargs.ws_port,
             chat_size=chat_size,
+            wake_config=WakeConfig.from_args(
+                module_kwargs.require_wake_word,
+                module_kwargs.wake_phrases,
+                module_kwargs.sleep_phrases,
+                module_kwargs.wake_greeting,
+                module_kwargs.wake_greeting_prompt,
+            ),
+            # Drained on every session boundary so a previous session's leftover
+            # prompt/response text can't be synthesized into the next session.
+            internal_queues=[text_prompt_queue, lm_response_queue, lm_processed_queue],
         )
         comms_handlers = [realtime_conn]
     else:
@@ -462,6 +488,13 @@ def build_pipeline(
     transcription_notifier_kwargs: dict[str, Any] = {
         "text_output_queue": text_output_queue,
         "should_listen": should_listen,
+        "wake_config": WakeConfig.from_args(
+            module_kwargs.require_wake_word,
+            module_kwargs.wake_phrases,
+            module_kwargs.sleep_phrases,
+            module_kwargs.wake_greeting,
+            module_kwargs.wake_greeting_prompt,
+        ),
     }
     if module_kwargs.mode != "realtime":
         if module_kwargs.llm_backend == "responses-api":
@@ -500,6 +533,7 @@ def build_pipeline(
         paraformer_stt_handler_kwargs,
         mlx_audio_whisper_stt_handler_kwargs,
         parakeet_tdt_stt_handler_kwargs,
+        remote_whisper_stt_handler_kwargs,
     )
 
     lm = get_llm_handler(
@@ -532,6 +566,7 @@ def build_pipeline(
         pocket_tts_handler_kwargs,
         kokoro_tts_handler_kwargs,
         qwen3_tts_handler_kwargs,
+        omnivoice_tts_handler_kwargs,
     )
 
     # Build the handler chain
@@ -550,6 +585,7 @@ def get_stt_handler(
     paraformer_stt_handler_kwargs: ParaformerSTTHandlerArguments,
     mlx_audio_whisper_stt_handler_kwargs: MLXAudioWhisperSTTHandlerArguments,
     parakeet_tdt_stt_handler_kwargs: ParakeetTDTSTTHandlerArguments,
+    remote_whisper_stt_handler_kwargs: RemoteWhisperSTTHandlerArguments,
 ) -> BaseHandler[STTIn, STTOut]:
     # Seed the runtime language selector from the CLI default so the UI dropdown's
     # initial value matches --faster_whisper_stt_gen_language until the user changes it.
@@ -641,9 +677,18 @@ def get_stt_handler(
                 "default_engine": "faster-whisper",
             },
         )
+    elif module_kwargs.stt == "remote-whisper":
+        from speech_to_speech.STT.remote_whisper_handler import RemoteWhisperSTTHandler
+
+        return RemoteWhisperSTTHandler(
+            stop_event,
+            queue_in=spoken_prompt_queue,
+            queue_out=text_prompt_queue,
+            setup_kwargs=vars(remote_whisper_stt_handler_kwargs),
+        )
     else:
         raise ValueError(
-            "The STT should be either whisper, whisper-mlx, mlx-audio-whisper, faster-whisper, parakeet-tdt, switchable, or paraformer."
+            "The STT should be either whisper, whisper-mlx, mlx-audio-whisper, faster-whisper, parakeet-tdt, switchable, paraformer, or remote-whisper."
         )
 
 
@@ -703,7 +748,9 @@ def get_tts_handler(
     pocket_tts_handler_kwargs: PocketTTSHandlerArguments,
     kokoro_tts_handler_kwargs: KokoroTTSHandlerArguments,
     qwen3_tts_handler_kwargs: Qwen3TTSHandlerArguments,
+    omnivoice_tts_handler_kwargs: OmniVoiceTTSHandlerArguments,
 ) -> BaseHandler[TTSIn, TTSOut]:
+    logger.info("=== TTS configured as: --tts %s ===", module_kwargs.tts)
     if module_kwargs.tts == "chatTTS":
         try:
             from speech_to_speech.TTS.chatTTS_handler import ChatTTSHandler
@@ -765,8 +812,35 @@ def get_tts_handler(
             setup_args=(should_listen,),
             setup_kwargs=vars(qwen3_tts_handler_kwargs),
         )
+    elif module_kwargs.tts == "omnivoice":
+        from speech_to_speech.TTS.omnivoice_handler import OmniVoiceTTSHandler
+
+        return OmniVoiceTTSHandler(
+            stop_event,
+            queue_in=lm_response_queue,
+            queue_out=send_audio_chunks_queue,
+            setup_args=(should_listen,),
+            setup_kwargs=vars(omnivoice_tts_handler_kwargs),
+        )
+    elif module_kwargs.tts == "switchable":
+        from speech_to_speech.TTS import tts_selector
+        from speech_to_speech.TTS.switchable_tts_handler import SwitchableTTSHandler
+
+        return SwitchableTTSHandler(
+            stop_event,
+            queue_in=lm_response_queue,
+            queue_out=send_audio_chunks_queue,
+            setup_args=(should_listen,),
+            setup_kwargs={
+                "kokoro_kwargs": vars(kokoro_tts_handler_kwargs),
+                "omnivoice_kwargs": vars(omnivoice_tts_handler_kwargs),
+                "default_engine": tts_selector.KOKORO,
+            },
+        )
     else:
-        raise ValueError("The TTS should be either chatTTS, facebookMMS, pocket, kokoro, or qwen3")
+        raise ValueError(
+            "The TTS should be either chatTTS, facebookMMS, pocket, kokoro, qwen3, omnivoice, or switchable"
+        )
 
 
 def main() -> None:
@@ -781,6 +855,7 @@ def main() -> None:
         args.faster_whisper_stt_handler_kwargs,
         args.mlx_audio_whisper_stt_handler_kwargs,
         args.parakeet_tdt_stt_handler_kwargs,
+        args.remote_whisper_stt_handler_kwargs,
         args.language_model_handler_kwargs,
         args.responses_api_language_model_handler_kwargs,
         args.chat_tts_handler_kwargs,
@@ -788,6 +863,7 @@ def main() -> None:
         args.pocket_tts_handler_kwargs,
         args.kokoro_tts_handler_kwargs,
         args.qwen3_tts_handler_kwargs,
+        args.omnivoice_tts_handler_kwargs,
     )
 
     queues_and_events = initialize_queues_and_events()
@@ -803,6 +879,7 @@ def main() -> None:
         args.paraformer_stt_handler_kwargs,
         args.mlx_audio_whisper_stt_handler_kwargs,
         args.parakeet_tdt_stt_handler_kwargs,
+        args.remote_whisper_stt_handler_kwargs,
         args.language_model_handler_kwargs,
         args.responses_api_language_model_handler_kwargs,
         args.chat_tts_handler_kwargs,
@@ -810,6 +887,7 @@ def main() -> None:
         args.pocket_tts_handler_kwargs,
         args.kokoro_tts_handler_kwargs,
         args.qwen3_tts_handler_kwargs,
+        args.omnivoice_tts_handler_kwargs,
         queues_and_events,
     )
 

@@ -30,6 +30,7 @@ from speech_to_speech.pipeline.cancel_scope import CancelScope
 from speech_to_speech.pipeline.control import SESSION_END, is_control_message
 from speech_to_speech.pipeline.handler_types import TTSIn, TTSOut
 from speech_to_speech.pipeline.messages import AUDIO_RESPONSE_DONE, PIPELINE_END, EndOfResponse, TTSInput
+from speech_to_speech.STT import language_selector
 from speech_to_speech.utils.mlx_lock import MLXLockContext
 
 logger = logging.getLogger(__name__)
@@ -593,16 +594,20 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
             f"Qwen3-TTS generated {audio_duration:.2f}s audio in {generation_time:.2f}s (RTF: {rtf:.2f}, {label})"
         )
 
-    def _coalesce_pending_tts_input(self, current_input: TTSInput) -> tuple[str, Optional[str], bool]:
-        """Combine already-queued text chunks before the next TTS synthesis call."""
+    def _coalesce_pending_tts_input(self, current_input: TTSInput) -> tuple[str, Optional[str]]:
+        """Combine already-queued text chunks before the next TTS synthesis call.
+
+        Control messages (SESSION_END, PIPELINE_END, EndOfResponse) are peeked,
+        not consumed: coalescing stops at the first one so the sentinel stays in
+        the queue for process() to handle on the next iteration.
+        """
         if not hasattr(self.queue_in, "mutex") or not hasattr(self.queue_in, "queue"):
-            return current_input.text, current_input.language_code, False
+            return current_input.text, current_input.language_code
 
         text = current_input.text
         language_code = current_input.language_code
 
         parts = [text.strip()] if text and text.strip() else []
-        saw_end_of_response = False
 
         with self.queue_in.mutex:
             while self.queue_in.queue:
@@ -612,7 +617,6 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                 if isinstance(next_item, bytes) and next_item == PIPELINE_END:
                     break
                 if isinstance(next_item, EndOfResponse):
-                    saw_end_of_response = True
                     break
                 if not isinstance(next_item, TTSInput):
                     break
@@ -630,7 +634,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                     language_code = next_item.language_code
 
         combined_text = " ".join(parts).strip()
-        return combined_text, language_code, saw_end_of_response
+        return combined_text, language_code
 
     def process(self, tts_input: TTSIn) -> Iterator[TTSOut]:
         if isinstance(tts_input, EndOfResponse):
@@ -640,7 +644,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
         runtime_config = tts_input.runtime_config
         response = tts_input.response
 
-        coalesced_text, _language_code, _saw_end_of_response = self._coalesce_pending_tts_input(tts_input)
+        coalesced_text, _language_code = self._coalesce_pending_tts_input(tts_input)
 
         text = coalesced_text or "Hello."
 
@@ -663,6 +667,15 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                 )
         except Exception as e:
             logger.error(f"Error during Qwen3-TTS generation: {e}", exc_info=True)
+
+    def _active_language(self) -> str:
+        """Resolve the language for this utterance from the UI-selected global
+        language (fresh each call). Falls back to the construction-time
+        ``self.language`` if the selector can't be read."""
+        try:
+            return language_selector.resolve_for_qwen3()
+        except Exception:  # pragma: no cover - defensive: never break synthesis
+            return self.language
 
     def _mlx_streaming_interval(self) -> float:
         return max(1, self.streaming_chunk_size) / MLX_STREAMING_TOKENS_PER_SECOND
@@ -709,14 +722,14 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                 text=text,
                 ref_audio=self._prepare_mlx_ref_audio(self.ref_audio),
                 ref_text=self.ref_text,
-                lang_code=self.language,
+                lang_code=self._active_language(),
             )
             return
 
         yield from self._stream(
             self.model.generate_voice_clone_streaming(
                 text=text,
-                language=self.language,
+                language=self._active_language(),
                 ref_audio=self.ref_audio,
                 ref_text=self.ref_text,
                 xvec_only=self.xvec_only,
@@ -744,7 +757,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                 max_tokens=utterance_max_new_tokens,
                 text=text,
                 speaker=speaker,
-                language=self.language,
+                language=self._active_language(),
                 instruct=self.instruct,
             )
             return
@@ -753,7 +766,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
             self.model.generate_custom_voice_streaming(
                 text=text,
                 speaker=speaker,
-                language=self.language,
+                language=self._active_language(),
                 instruct=self.instruct,
                 chunk_size=self.streaming_chunk_size,
                 max_new_tokens=utterance_max_new_tokens,
@@ -771,7 +784,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
                 max_tokens=utterance_max_new_tokens,
                 text=text,
                 instruct=self.instruct,
-                language=self.language,
+                language=self._active_language(),
             )
             return
 
@@ -779,7 +792,7 @@ class Qwen3TTSHandler(BaseHandler[TTSIn, TTSOut]):
             self.model.generate_voice_design_streaming(
                 text=text,
                 instruct=self.instruct,
-                language=self.language,
+                language=self._active_language(),
                 chunk_size=self.streaming_chunk_size,
                 max_new_tokens=utterance_max_new_tokens,
                 non_streaming_mode=self.non_streaming_mode,

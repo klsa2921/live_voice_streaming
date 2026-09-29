@@ -4,12 +4,8 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Voxera</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts are self-hosted (woff2 under /fonts) — no external CDN, works fully offline. -->
+    <link rel="stylesheet" href="fonts.css" />
     <link rel="stylesheet" href="style.css" />
   </head>
   <!--
@@ -112,8 +108,11 @@
           </button>
         </div>
 
-        <p id="circle-caption" class="circle-caption" role="status">Tap to start</p>
+        <p id="circle-caption" class="circle-caption" role="status">Starting…</p>
         <p id="circle-subcaption" class="circle-subcaption" hidden></p>
+        <!-- Wake-word status chip. Shown only when wake gating is on: prompts for
+             the wake phrase while idle, confirms when the assistant is listening. -->
+        <p id="wake-hint" class="wake-hint" role="status" hidden></p>
 
         <div id="queue-actions" class="queue-actions" hidden>
           <button id="join-queue-btn" class="join-queue-btn" type="button" hidden>
@@ -211,15 +210,16 @@
 
         <div class="tab-panels">
           <section class="tab-panel active" role="tabpanel">
+            <p class="settings-section">Connection</p>
             <label class="field" id="conn-field">
               <span id="conn-label">Speech-to-speech server URL</span>
               <input id="lb-url" type="text" autocomplete="off" spellcheck="false" placeholder="http://localhost:port" />
               <small id="conn-hint">
-                URL of your speech-to-speech server, e.g.
-                <code>http://localhost:8080</code> (the app adds <code>/v1/realtime</code>).
+                Your s2s server, e.g. <code>http://host:port</code> — the app adds <code>/v1/realtime</code>.
               </small>
             </label>
 
+            <p class="settings-section">Voice</p>
             <div class="field-row">
               <label class="field">
                 <span>Voice</span>
@@ -233,32 +233,62 @@
                   <option value="af_heart">Heart (American female)</option>
                   <option value="af_bella">Bella (American female)</option>
                 </select>
+                <small id="voice-kokoro-note" hidden>Used by Kokoro. OmniVoice uses the active voice profile below.</small>
               </label>
-            </div>
-
-            <div class="field-row">
               <label class="field">
-                <span>Speech-to-text engine</span>
-                <select id="stt-engine">
-                  <option value="faster-whisper" selected>Whisper (faster-whisper)</option>
-                  <option value="parakeet-tdt">NVIDIA Parakeet-TDT</option>
+                <span>TTS engine</span>
+                <select id="tts-engine">
+                  <option value="kokoro" selected>Kokoro (local)</option>
+                  <option value="omnivoice">OmniVoice (remote)</option>
                 </select>
               </label>
             </div>
 
+            <div class="field" id="voice-ref-field" hidden>
+              <span>Voice profiles · OmniVoice</span>
+              <div class="profile-picker" id="voice-profile-picker" hidden>
+                <select id="voice-profile-select" aria-label="Saved voice profiles"></select>
+                <button id="voice-profile-use" type="button" class="btn sm">Use</button>
+                <button id="voice-profile-delete" type="button" class="btn sm ghost" aria-label="Delete profile">Delete</button>
+              </div>
+              <details class="profile-add" id="voice-profile-add">
+                <summary>+ New voice profile</summary>
+                <input id="voice-ref-name" type="text" autocomplete="off" placeholder="Profile name (e.g. Sara)" />
+                <input id="voice-ref-file" type="file" accept="audio/*,.zip,application/zip" aria-describedby="voice-ref-file-hint" />
+                <small id="voice-ref-file-hint">Audio clip, or a Voicebox profile .zip (name + transcript are read from it).</small>
+                <input id="voice-ref-text" type="text" autocomplete="off" placeholder="Transcript of the clip (recommended)" />
+                <div class="row-actions">
+                  <button id="voice-ref-save" type="button" class="btn sm">Save &amp; use</button>
+                </div>
+              </details>
+              <small id="voice-ref-status">Save a named clip to clone that voice. Kept across restarts.</small>
+            </div>
+
+            <p class="settings-section">Transcription</p>
             <div class="field-row">
               <label class="field">
-                <span>Transcription language</span>
+                <span>STT engine</span>
+                <select id="stt-engine">
+                  <option value="faster-whisper" selected>Whisper</option>
+                  <option value="parakeet-tdt">Parakeet-TDT</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Reply language</span>
                 <select id="stt-language">
-                  <option value="auto">Auto-detect</option>
+                  <option value="auto">Same as spoken</option>
                   <option value="en" selected>English</option>
                   <option value="ar">Arabic</option>
                   <option value="te">Telugu</option>
                   <option value="ta">Tamil</option>
+                  <option value="ml">Malayalam</option>
+                  <option value="hi">Hindi</option>
                 </select>
               </label>
             </div>
+            <div class="field"><small>The assistant replies in this language. Your speech is transcribed in whatever language you actually speak (auto-detected). Engine switches need <code>--stt switchable</code>.</small></div>
 
+            <p class="settings-section">Audio</p>
             <div class="field">
               <span class="field-head">
                 Noise gate
@@ -282,15 +312,25 @@
                   <span>−3 dB</span>
                 </div>
               </div>
-              <small>
-                Mutes the mic below the handle so room noise isn't sent. Slide fully
-                left to turn it off; the bar shows your live input while in a call.
-              </small>
+              <small>Mutes the mic below the handle so room noise isn't sent. Slide fully left to disable.</small>
             </div>
 
+            <p class="settings-section">Microphone</p>
+            <div class="tool-row" id="mic-default-row">
+              <div class="tool-info">
+                <span class="tool-name">Microphone on by default</span>
+                <span class="tool-desc">Start listening as soon as the app opens. Turn off to open muted; you can always toggle the mic on the orb.</span>
+              </div>
+              <label class="switch">
+                <input id="mic-default" type="checkbox" checked />
+                <span class="switch-track" aria-hidden="true"></span>
+              </label>
+            </div>
+
+            <p class="settings-section">Behaviour</p>
             <label class="field">
               <span>Instructions</span>
-              <textarea id="instructions" rows="5" placeholder="You are a friendly voice assistant..."></textarea>
+              <textarea id="instructions" rows="4" placeholder="You are a friendly voice assistant..."></textarea>
             </label>
 
             <div class="field">
@@ -413,6 +453,212 @@
         var saveBtn = document.getElementById('settings-save');
         if (saveBtn) saveBtn.addEventListener('click', function () { setTimeout(applyEngine, 300); });
         setTimeout(applyEngine, 1500);
+      })();
+
+      // Live TTS-engine switch. Mirrors the STT-engine switch above: on change it
+      // pings GET /v1/tts_engine (fire-and-forget); the backend must run with
+      // `--tts switchable` for it to take effect.
+      (function () {
+        var sel = document.getElementById('tts-engine');
+        var urlInput = document.getElementById('lb-url');
+        var refField = document.getElementById('voice-ref-field');
+        var voiceSel = document.getElementById('voice');
+        var voiceNote = document.getElementById('voice-kokoro-note');
+        if (!sel) return;
+
+        try {
+          var saved = localStorage.getItem('ttsEngine');
+          if (saved) sel.value = saved;
+        } catch (e) {}
+
+        // The reference-voice uploader only applies to OmniVoice, so only show it
+        // when OmniVoice is the selected engine — keeps the panel uncluttered. And
+        // when OmniVoice is active the Kokoro Voice dropdown does nothing, so grey
+        // it out and point the user at voice profiles.
+        function toggleRefField() {
+          var isOmni = sel.value === 'omnivoice';
+          if (refField) refField.hidden = !isOmni;
+          if (voiceSel) { voiceSel.disabled = isOmni; voiceSel.style.opacity = isOmni ? '0.5' : ''; }
+          if (voiceNote) voiceNote.hidden = !isOmni;
+        }
+
+        function backendHttpBase() {
+          var raw = ((urlInput && urlInput.value) || '').trim();
+          if (!raw) return '';
+          raw = raw.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:');
+          try {
+            var u = new URL(raw);
+            return u.protocol + '//' + u.host;
+          } catch (e) {
+            return '';
+          }
+        }
+
+        function applyEngine() {
+          var base = backendHttpBase();
+          if (!base) return;
+          var url = base + '/v1/tts_engine?name=' + encodeURIComponent(sel.value);
+          fetch(url, { mode: 'no-cors', cache: 'no-store' }).catch(function () {});
+        }
+
+        sel.addEventListener('change', function () {
+          try { localStorage.setItem('ttsEngine', sel.value); } catch (e) {}
+          toggleRefField();
+          applyEngine();
+        });
+
+        toggleRefField();
+        var saveBtn = document.getElementById('settings-save');
+        if (saveBtn) saveBtn.addEventListener('click', function () { setTimeout(applyEngine, 300); });
+        setTimeout(applyEngine, 1500);
+      })();
+
+      // OmniVoice voice profiles. Each profile = name + audio clip + transcript.
+      // The backend is the single source of truth: it stores the audio + which
+      // profile is active under a mounted volume. The UI reads the list from
+      // GET /v1/tts_voice_profiles (CORS) and writes via POST, so profiles are the
+      // same on every browser/machine that points at this backend.
+      (function () {
+        var nameInput = document.getElementById('voice-ref-name');
+        var fileInput = document.getElementById('voice-ref-file');
+        var textInput = document.getElementById('voice-ref-text');
+        var saveBtn = document.getElementById('voice-ref-save');
+        var status = document.getElementById('voice-ref-status');
+        var picker = document.getElementById('voice-profile-picker');
+        var select = document.getElementById('voice-profile-select');
+        var useBtn = document.getElementById('voice-profile-use');
+        var delBtn = document.getElementById('voice-profile-delete');
+        var addBox = document.getElementById('voice-profile-add');
+        var urlInput = document.getElementById('lb-url');
+        var settingsBtn = document.getElementById('settings-btn');
+        if (!saveBtn) return;
+
+        function backendHttpBase() {
+          var raw = ((urlInput && urlInput.value) || '').trim();
+          if (!raw) return '';
+          raw = raw.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:');
+          try { var u = new URL(raw); return u.protocol + '//' + u.host; } catch (e) { return ''; }
+        }
+        function setStatus(msg, isError) {
+          if (!status) return;
+          status.textContent = msg;
+          status.classList.toggle('error', !!isError);
+        }
+
+        // Render the picker from a server response { active, profiles: [{name, active}] }.
+        function renderFrom(data) {
+          var list = (data && data.profiles) || [];
+          var active = (data && data.active) || '';
+          if (picker) picker.hidden = list.length === 0;
+          if (select) {
+            select.innerHTML = '';
+            list.forEach(function (p) {
+              var opt = document.createElement('option');
+              opt.value = p.name;
+              opt.textContent = p.name + (p.name === active ? '  ✓' : '');
+              if (p.name === active) opt.selected = true;
+              select.appendChild(opt);
+            });
+          }
+          if (addBox) addBox.open = list.length === 0;
+        }
+
+        // Pull the authoritative list from the backend.
+        function refresh() {
+          var base = backendHttpBase();
+          if (!base) { renderFrom(null); return Promise.resolve(); }
+          return fetch(base + '/v1/tts_voice_profiles', { cache: 'no-store' })
+            .then(function (r) { return r.json(); })
+            .then(function (data) { renderFrom(data); })
+            .catch(function () { setStatus('Could not load profiles from the server.', true); });
+        }
+
+        function isZip(file) {
+          return !!file && (/\.zip$/i.test(file.name) || /zip/i.test(file.type || ''));
+        }
+
+        // A Voicebox .zip carries its own name + transcript, so those fields
+        // become optional (the name field still overrides the zip's name).
+        if (fileInput) fileInput.addEventListener('change', function () {
+          var zip = isZip(fileInput.files && fileInput.files[0]);
+          if (textInput) textInput.disabled = zip;
+          if (nameInput) nameInput.placeholder = zip ? 'Profile name (optional, taken from the zip)' : 'Profile name (e.g. Sara)';
+        });
+
+        function resetForm() {
+          if (nameInput) { nameInput.value = ''; nameInput.placeholder = 'Profile name (e.g. Sara)'; }
+          if (fileInput) fileInput.value = '';
+          if (textInput) { textInput.value = ''; textInput.disabled = false; }
+          if (addBox) addBox.open = false;
+        }
+
+        function importZip(base, file, name) {
+          var fd = new FormData();
+          fd.append('file', file, file.name);
+          fd.append('name', name);
+          setStatus('Importing “' + file.name + '”…');
+          fetch(base + '/v1/tts_voice_profile/import', { method: 'POST', cache: 'no-store', body: fd })
+            .then(function (r) { return r.json().then(function (data) { return { ok: r.ok, data: data }; }); })
+            .then(function (res) {
+              if (!res.ok) { setStatus('Import failed: ' + ((res.data && res.data.error) || 'invalid zip'), true); return; }
+              resetForm();
+              renderFrom(res.data);
+              setStatus('Imported “' + (res.data.active || name) + '” and set active. Applies on the next reply.');
+            })
+            .catch(function () { setStatus('Import failed — check the server URL and try again.', true); });
+        }
+
+        saveBtn.addEventListener('click', function () {
+          var base = backendHttpBase();
+          if (!base) { setStatus('Set the server URL first.', true); return; }
+          var name = (nameInput && nameInput.value || '').trim();
+          var file = fileInput && fileInput.files && fileInput.files[0];
+          var text = (textInput && textInput.value) || '';
+          if (!file) { setStatus('Choose an audio clip or a profile .zip.', true); return; }
+          if (isZip(file)) { importZip(base, file, name); return; }
+          if (!name) { setStatus('Give the profile a name.', true); return; }
+          var fd = new FormData();
+          fd.append('name', name);
+          fd.append('ref_audio', file, file.name);
+          fd.append('ref_text', text);
+          setStatus('Saving “' + name + '”…');
+          fetch(base + '/v1/tts_voice_profile', { method: 'POST', cache: 'no-store', body: fd })
+            .then(function (r) { return r.json(); })
+            .then(function (data) {
+              resetForm();
+              renderFrom(data);
+              setStatus('Saved “' + name + '” and set active. Applies on the next reply.');
+            })
+            .catch(function () { setStatus('Save failed — check the server URL and try again.', true); });
+        });
+
+        if (useBtn) useBtn.addEventListener('click', function () {
+          var base = backendHttpBase();
+          if (!base) { setStatus('Set the server URL first.', true); return; }
+          var name = select && select.value;
+          if (!name) return;
+          var fd = new FormData(); fd.append('name', name);
+          fetch(base + '/v1/tts_voice_profile/select', { method: 'POST', cache: 'no-store', body: fd })
+            .then(function (r) { return r.json(); })
+            .then(function (data) { renderFrom(data); setStatus('Using “' + name + '”. Applies on the next reply.'); })
+            .catch(function () { setStatus('Could not switch profile — check the server URL.', true); });
+        });
+
+        if (delBtn) delBtn.addEventListener('click', function () {
+          var base = backendHttpBase();
+          if (!base) { setStatus('Set the server URL first.', true); return; }
+          var name = select && select.value;
+          if (!name) return;
+          var fd = new FormData(); fd.append('name', name);
+          fetch(base + '/v1/tts_voice_profile/delete', { method: 'POST', cache: 'no-store', body: fd })
+            .then(function (r) { return r.json(); })
+            .then(function (data) { renderFrom(data); setStatus('Deleted “' + name + '”.'); })
+            .catch(function () { setStatus('Delete failed — check the server URL.', true); });
+        });
+
+        // Refresh the list whenever Settings opens (and once on load).
+        if (settingsBtn) settingsBtn.addEventListener('click', function () { setTimeout(refresh, 50); });
+        refresh();
       })();
 
       // Live transcription-language switch. Mirrors the STT-engine switch above:
